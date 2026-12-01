@@ -249,6 +249,11 @@ tbody tr:hover {
   border-color: var(--border);
 }
 
+.leaflet-bar a.leaflet-disabled {
+  background: var(--surface);
+  color: var(--text-dim);
+}
+
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
   background: var(--surface);
