@@ -29,13 +29,14 @@ twice produces the same event_id both times rather than two silver rows.
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pyspark.sql import functions as F
 
-from threatlake.common import fs
 from threatlake.common.config import Settings, get_settings
 from threatlake.common.paths import bronze_path, landing_path, quarantine_path
 from threatlake.ingestion.bronze_transform import (
@@ -73,13 +74,27 @@ def _read_landing_lines(spark: SparkSession, file_paths: list[str]) -> DataFrame
     )
 
 
-def _move_to_processed(
-    spark: SparkSession, file_paths: list[str], landing_dir: str, ingest_date: str
-) -> None:
-    processed_dir = f"{landing_dir}/{_PROCESSED_SUBDIR}/{ingest_date}"
+def _list_landing_files(landing_dir: str) -> list[str]:
+    """Files directly in the landing dir (not _processed/, not hidden).
+
+    A missing landing dir is normal (nothing fetched yet), not an error.
+    """
+    directory = Path(landing_dir)
+    if not directory.is_dir():
+        return []
+    return sorted(
+        str(path)
+        for path in directory.iterdir()
+        if path.is_file() and not path.name.startswith((".", "_"))
+    )
+
+
+def _move_to_processed(file_paths: list[str], landing_dir: str, ingest_date: str) -> None:
+    """Move (never delete) ingested files, keeping them as an audit trail."""
+    processed_dir = Path(landing_dir) / _PROCESSED_SUBDIR / ingest_date
+    processed_dir.mkdir(parents=True, exist_ok=True)
     for path in file_paths:
-        filename = path.rsplit("/", 1)[-1]
-        fs.move(spark, path, f"{processed_dir}/{filename}")
+        shutil.move(path, processed_dir / Path(path).name)
 
 
 def write_bronze(
@@ -98,7 +113,7 @@ def write_bronze(
     settings = settings or get_settings()
     landing_dir = landing_path(source_type, settings)
 
-    file_paths = fs.list_files(spark, landing_dir)
+    file_paths = _list_landing_files(landing_dir)
     if not file_paths:
         return BronzeWriteResult(source_type=source_type, written=0, quarantined=0)
 
@@ -128,6 +143,6 @@ def write_bronze(
     bronze_df.unpersist()
     quarantine_df.unpersist()
 
-    _move_to_processed(spark, file_paths, landing_dir, ingest_date)
+    _move_to_processed(file_paths, landing_dir, ingest_date)
 
     return BronzeWriteResult(source_type=source_type, written=written, quarantined=quarantined)
