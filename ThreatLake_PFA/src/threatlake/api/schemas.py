@@ -20,7 +20,6 @@ __all__ = [
     "AlertsResponse",
     "AttackerProfile",
     "AttackerProfilesResponse",
-    "CredentialAttempt",
 ]
 
 
@@ -52,12 +51,6 @@ class AlertsResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Attacker profiles
 # ---------------------------------------------------------------------------
-class CredentialAttempt(BaseModel):
-    username: str | None
-    password: str | None
-    count: int
-
-
 class AttackerProfile(BaseModel):
     src_ip: str
     first_seen: datetime | None
@@ -65,7 +58,6 @@ class AttackerProfile(BaseModel):
     total_events: int
     distinct_ports_hit: int
     distinct_honeypots_hit: int
-    top_credentials_tried: list[CredentialAttempt]
     attack_categories: list[str]
     # Flattened out of the gold table's richer `geo` struct (see
     # threatlake.transform.gold.attacker_profiles) - country/city/ASN
