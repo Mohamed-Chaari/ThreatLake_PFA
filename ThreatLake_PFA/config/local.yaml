@@ -1,10 +1,7 @@
 # ThreatLake PFA - local-only configuration.
 #
-# Trimmed from ThreatLake_AI's config/local.yaml: one honeypot source
-# (honeydb - real community sensor data, see ARCHITECTURE.md), two gold
-# tables, no streaming section, no Databricks branch. Same precedence
-# rules as the original (see threatlake.common.config.Settings): explicit
-# kwargs > THREATLAKE_ env vars > this file > field defaults.
+# The single source of configuration, loaded by threatlake.common.config.
+# One honeypot source (HoneyDB), two gold tables plus the ml_scores log.
 env: local
 
 storage:
@@ -34,7 +31,6 @@ spark:
   shuffle_partitions: 8
   log_level: WARN
   conf:
-    spark.sql.session.timeZone: UTC
     spark.databricks.delta.retentionDurationCheck.enabled: "false"
     spark.sql.adaptive.enabled: "true"
     spark.driver.memory: 2g
