@@ -33,7 +33,7 @@ GOLD     transform/gold/attacker_profiles.py, attack_timeline.py
 ML       ml/features.py -> ml/train_anomaly.py -> ml/score_events.py
    |     Trailing-window features per source IP; an IsolationForest is
    |     trained on them and saved with joblib; every new event is scored
-   |     by the model AND by ml/rules.py's port-scan rule. Results are
+   |     by the model AND by ml/rules.py's service-scan rule. Results are
    |     written to ml_scores (overwritten each run) with
    |     alert_source = ml | rule | both.
    v
@@ -88,9 +88,46 @@ MERGE updates would be needed.
 **Two detectors.** IsolationForest is unsupervised: honeypot data has no
 "attack / not attack" labels, so the model can only flag events that are
 unusual compared with the rest of the batch. It is evaluated by how many
-events it flags, not by accuracy. The port-scan rule is a fixed threshold
-(more than 5 distinct destination ports from one IP within the trailing
-window). It fires per event, with no fixed quota of alerts per batch.
+events it flags, not by accuracy. The service-scan rule is a fixed
+threshold: more than one distinct service from one IP within the 60-second
+trailing window. It fires per event, with no fixed quota of alerts per
+batch, and its reason fits in one sentence. See the next section for how
+it was chosen.
+
+## The service-scan rule: why it changed and how the threshold was chosen
+
+**Why it changed.** The rule used to be a *port*-scan rule: more than 5
+distinct destination ports per IP. HoneyDB never reports a destination
+port, so `dst_port` was null for every real event and the rule fired 0
+times. On the first real run, all 51 alerts came from IsolationForest.
+HoneyDB does report which emulated service was hit (SSH, HTTP, Redis,
+...). An IP probing several services in a burst is the service-level
+version of a port scan, so the rule now counts distinct services. The
+service is the first part of silver's `source_event_type`, e.g. `SSH` in
+`SSH.CONNECT`.
+
+**How the threshold was chosen, from real data.** Two early samples (two
+days, 30-105 minutes each, 241 IPs) had no IP on more than one service.
+A whole-day sample (2026-11-30, 6,000 events, 332 IPs) gave:
+
+| Distinct services per IP in a 60 s window | Events | IPs |
+|---|---|---|
+| 1 | 5,972 | 331 |
+| 2 | 7 | 1 |
+| 3 | 21 | 1 (same IP) |
+
+The one outlier, 66.240.246.222, hit SSH, PostgreSQL and HTTP within 4
+seconds. Normal traffic never went above 1, so the rule flags **more than
+1**. That is the smallest value normal traffic never reached. "More than
+2" would only describe this one IP's count of 3. IsolationForest flagged
+none of that IP's 28 events, so the rule catches something the model
+misses.
+
+**What to expect.** The rule is rare by design: about one scanning IP per
+sampled day. It is a precise detector for one specific behaviour, not a
+high-volume one. The same feature is also one of IsolationForest's four
+inputs. It replaced the dst-port count, which was always 0 on HoneyDB
+and told the model nothing.
 
 **GeoIP is offline.** `enrichment/geo.py` reads local MaxMind GeoLite2
 files: no network call, no API key at run time. An IP that does not
@@ -106,13 +143,9 @@ HoneyDB's community feed is real, but thin. Per event it carries the
 service, the event type (`CONNECT`/`INFO`/`RX`/`TX`), the attacker IP, a
 session id and a payload hash. Some consequences:
 
-- **No destination port, so the port-scan rule never fires on real
-  data.** `dst_port` is null for every HoneyDB event, so the
-  distinct-ports feature is always 0 and the rule's threshold is never
-  reached. The 0 `rule` alerts in the table above are this limitation, not
-  a bug. The rule is unit-tested and works on data that has ports. It is
-  kept because it is the right detector for a source that reports them.
-  For now, IsolationForest produces every real alert.
+- **No destination port.** `dst_port` is null for every HoneyDB event, so
+  nothing in the pipeline relies on ports. This is why the scan rule
+  counts services instead (see above).
 - **No credentials.** `credentials_attempted` is always false, so the
   login-attempt features are always 0 as well.
 - **Coarse categories.** Only two `attack_category` values occur
@@ -136,7 +169,8 @@ session id and a payload hash. Some consequences:
 - **Multi-source ingestion**: more honeypots (e.g. Cowrie for SSH
   credentials and commands, Suricata for network alerts). Each would be
   one schema file plus one silver mapper into the same unified schema. A
-  source that reports ports would also let the port-scan rule fire.
+  source that reports ports would allow a port-scan rule next to the
+  service-scan rule.
 - **Streaming**: Structured Streaming for bronze and silver, with a live
   alerts feed, once there is a live source to read from.
 - **Supervised classification**: a classifier trained on a labeled

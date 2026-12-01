@@ -1,1 +1,1 @@
-"""ThreatLake PFA - detection layer: feature engineering, IsolationForest, and the port-scan rule."""
+"""ThreatLake PFA - detection layer: feature engineering, IsolationForest, and the service-scan rule."""
