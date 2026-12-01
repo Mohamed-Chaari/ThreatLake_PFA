@@ -118,9 +118,13 @@ session id and a payload hash. Some consequences:
   (`connection` = severity 1, `service_probe` = severity 2). HoneyDB has
   no severity concept of its own, so this split is a simple, documented
   choice.
-- **A default fetch is a short time window.** 3,000 events cover about
-  half an hour of a day, so `attack_timeline` is small. Use
-  `--target-events` or `--date` to fetch more.
+- **A fetch is a sample of the day, not all of it.** HoneyDB records far
+  more events per day than a few API requests return, so
+  `fetch_honeydb.py` samples `--slices` pages (default 6, ~1,000 events
+  each) spread evenly across the day. It jumps between them with the
+  `from-id` cursor, using 7 requests in total. Busy hours are covered,
+  but every hour is undercounted, so `attack_timeline` shows *when*
+  activity happens, not exact totals.
 
 ## Future work
 
