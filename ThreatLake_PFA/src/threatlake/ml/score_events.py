@@ -1,5 +1,5 @@
 """Score silver events with the trained IsolationForest model, combine that
-with the port-scan rule, and write the results to the ``ml_scores`` Delta
+with the service-scan rule, and write the results to the ``ml_scores`` Delta
 table.
 
 COMBINED ANOMALY DETECTION: an event is flagged (``is_anomaly=True``) if
@@ -37,7 +37,7 @@ from pyspark.sql.types import (
 from threatlake.common.config import Settings, get_settings
 from threatlake.common.paths import gold_path, silver_path
 from threatlake.ml.features import ANOMALY_FEATURE_NAMES, build_features, validate_feature_frame
-from threatlake.ml.rules import port_scan_rule
+from threatlake.ml.rules import service_scan_rule
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
@@ -76,7 +76,7 @@ def score_silver_events(
     window_seconds: int = 60,
 ) -> tuple[DataFrame, ScoringResult]:
     """Score every silver event with the trained IsolationForest plus the
-    port-scan rule.
+    service-scan rule.
 
     Returns the scored rows (conforming to :data:`SCORES_SCHEMA`) and a
     summary. Does not write anything - see :func:`write_scored_events`.
@@ -104,7 +104,7 @@ def score_silver_events(
     features_only = pdf[list(ANOMALY_FEATURE_NAMES)]
     anomaly_score = model.decision_function(features_only)
     is_ml_anomaly = model.predict(features_only) == -1
-    is_rule_anomaly = pdf["distinct_dst_ports_touched_by_src_ip_in_window"].map(port_scan_rule)
+    is_rule_anomaly = pdf["distinct_services_touched_by_src_ip_in_window"].map(service_scan_rule)
 
     alert_source = pd.Series(
         [

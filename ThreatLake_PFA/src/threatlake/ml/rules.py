@@ -1,50 +1,40 @@
-"""Lightweight, explicit rule-based detection - runs ALONGSIDE IsolationForest
-(threatlake.ml.train_anomaly), not instead of it. See
-threatlake.ml.score_events for how the two are combined.
+"""Service-scan rule: a fixed-threshold detector that runs alongside
+IsolationForest (see threatlake.ml.score_events for how the two combine).
 
-WHY A RULE, GIVEN A TRAINED MODEL ALREADY EXISTS: threatlake.ml.train_anomaly's
-"KNOWN LIMITATION" section documents a specific, verified failure mode - on the
-project's injection test corpus, IsolationForest's ``contamination`` parameter
-fixes a hard budget on how many events can be flagged per batch, and a more
-extreme pattern (credential brute-force) crowded out a less extreme but still
-real one (port scan) for most of that budget, even after
-threatlake.ml.features.ANOMALY_FEATURE_NAMES gave the model a fan-out feature
-that separates port scans from normal traffic almost perfectly on its own.
-A fixed threshold rule has no such budget: it fires per-event, independent of
-what else is in the same batch, so it isn't subject to that crowding-out
-failure mode. It is also not a replacement for the model - it has no answer
-for anomaly patterns nobody has written a rule for yet, which is the entire
-reason threatlake.ml.train_anomaly exists.
+WHAT IT FLAGS: one source IP touching more than one honeypot service
+(SSH, HTTP, PostgreSQL, ...) within the 60-second trailing window - a
+scanner sweeping several services in one burst.
+
+WHY SERVICES, NOT PORTS: this was originally a port-scan rule ("many
+distinct destination ports"). HoneyDB never reports a destination port,
+so on real data that rule could never fire. HoneyDB does report which
+emulated service was hit, and probing several services in a burst is the
+service-level version of a port scan.
+
+WHY THE THRESHOLD IS 1 (i.e. 2+ services flags): measured on a real
+whole-day sample (2026-11-30, 6,000 events, 332 IPs). 5,972 events from
+331 IPs never had more than one service in their 60s window. One IP
+(66.240.246.222) hit SSH, PostgreSQL and HTTP within 4 seconds. "More
+than 1" is the smallest value normal traffic never reached; "more than 2"
+would just be tuned to that single IP's count of 3. IsolationForest
+flagged none of that IP's 28 events, so the rule adds real coverage.
+
+WHY A RULE NEXT TO A MODEL: IsolationForest's ``contamination`` fixes how
+many events it flags per batch, and it can only say "unusual". The rule
+fires per event, independent of the rest of the batch, and its reason
+fits in one sentence.
 """
 
 from __future__ import annotations
 
-__all__ = ["PORT_SCAN_DISTINCT_PORT_THRESHOLD", "port_scan_rule"]
+__all__ = ["SERVICE_SCAN_THRESHOLD", "service_scan_rule"]
 
-#: Threshold for flagging port-scan-shaped fan-out: more than this many
-#: DISTINCT dst_ports touched by one src_ip in the trailing window
-#: (threatlake.ml.features.ANOMALY_FEATURE_NAMES's
-#: distinct_dst_ports_touched_by_src_ip_in_window).
-#:
-#: Chosen from the observed separation in the project's injection test
-#: corpus (threatlake.ml.train_anomaly's KNOWN LIMITATION section, same
-#: corpus, same 60s window): every one of the 565 ordinary events in that
-#: corpus has this feature exactly equal to 1 (including brute-force events,
-#: which hammer a single port repeatedly); every injected port-scan event
-#: reaches up to 8. 5 is a threshold with headroom on both sides of that
-#: gap - well above the "1" normal traffic never exceeds, well below the
-#: observed "8" ceiling of an actual scan - rather than a value fit exactly
-#: to this dataset (e.g. 2, which would perfectly split 1 from 8 here but
-#: is a description of this specific corpus, not a general claim about what
-#: "many distinct ports" means for honeypot traffic).
-PORT_SCAN_DISTINCT_PORT_THRESHOLD = 5
+#: Flag when an IP touched MORE than this many distinct services in the window.
+SERVICE_SCAN_THRESHOLD = 1
 
 
-def port_scan_rule(
-    distinct_dst_ports_touched: int, threshold: int = PORT_SCAN_DISTINCT_PORT_THRESHOLD
-) -> bool:
-    """True if a src_ip touched more than ``threshold`` distinct dst_ports in
-    the trailing window - see :data:`PORT_SCAN_DISTINCT_PORT_THRESHOLD` for
-    where the default comes from.
+def service_scan_rule(distinct_services: int, threshold: int = SERVICE_SCAN_THRESHOLD) -> bool:
+    """True if one IP touched more than ``threshold`` distinct services in
+    the trailing window (feature: distinct_services_touched_by_src_ip_in_window).
     """
-    return distinct_dst_ports_touched > threshold
+    return distinct_services > threshold

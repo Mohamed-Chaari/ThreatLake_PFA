@@ -5,7 +5,7 @@ data**:
 
 ```
 HoneyDB fetch -> Bronze -> Silver -> Gold (attacker_profiles, attack_timeline)
-  -> 2 detectors (IsolationForest + port-scan rule)
+  -> 2 detectors (IsolationForest + service-scan rule)
   -> FastAPI (GET /alerts, GET /attacker_profiles)
   -> dashboard (Alerts, Attackers, Map)
 ```
@@ -24,7 +24,7 @@ src/threatlake/
     silver/     bronze -> one unified event schema (HoneyDB mapper)
     gold/       silver -> attacker_profiles, attack_timeline
   enrichment/   offline GeoIP lookups (MaxMind GeoLite2) for attacker_profiles
-  ml/           features, IsolationForest training, port-scan rule, scoring
+  ml/           features, IsolationForest training, service-scan rule, scoring
   api/          FastAPI app with two read-only routes
 config/         local.yaml (all settings) + schema/honeydb.py (raw JSON schema)
 scripts/        fetch_honeydb.py, run_pipeline.py

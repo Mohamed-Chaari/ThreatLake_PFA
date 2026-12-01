@@ -1,12 +1,12 @@
 """Feature engineering for the two PFA detectors: IsolationForest
-(``threatlake.ml.train_anomaly``) and the port-scan rule
-(``threatlake.ml.rules.port_scan_rule``).
+(``threatlake.ml.train_anomaly``) and the service-scan rule
+(``threatlake.ml.rules.service_scan_rule``).
 
 Every feature here is TRAILING-WINDOW: for a given event, "how much
 activity has this src_ip generated in the ``window_seconds`` before (and
 including) this event?" - not a whole-batch total. A whole-batch total
-can't tell "20 ports touched in one burst" from "20 ports touched over a
-week"; a trailing window can, and it lets the exact same feature
+can't tell "3 services touched in one burst" from "3 services touched over
+a week"; a trailing window can, and it lets the exact same feature
 computation run unchanged whether scoring one hour of silver data or one
 year of it.
 
@@ -54,16 +54,15 @@ DEFAULT_WINDOW_SECONDS = 60
 #: hand-typing the column list, so there is exactly one place it's
 #: defined.
 #:
-#: The four features cover the two attack patterns the two detectors
-#: exist to catch: a brute-force burst shows up as high
-#: events_by_src_ip_in_window / login_attempts_by_src_ip_in_window; a
-#: port scan shows up as high distinct_dst_ports_touched_by_src_ip_in_window
-#: with events spread across DIFFERENT ports rather than repeated ones.
-#: is_login_attempt distinguishes the two shapes further, at the
-#: individual-event level.
+#: What each feature captures: a burst of activity shows up as high
+#: events_by_src_ip_in_window; a service scan as
+#: distinct_services_touched_by_src_ip_in_window > 1 (also the input of
+#: the service-scan rule); brute force as high login attempts. HoneyDB
+#: never carries credentials, so the two login features are always 0 on
+#: real data today - they are kept for sources that do report logins.
 ANOMALY_FEATURE_NAMES: tuple[str, ...] = (
     "events_by_src_ip_in_window",
-    "distinct_dst_ports_touched_by_src_ip_in_window",
+    "distinct_services_touched_by_src_ip_in_window",
     "login_attempts_by_src_ip_in_window",
     "is_login_attempt",
 )
@@ -83,7 +82,7 @@ def build_features(
 
     Keeps ``event_id`` and ``src_ip`` alongside the features so callers can
     join scores back to the events they were computed for, and so
-    ``threatlake.ml.rules.port_scan_rule`` can be applied per-row without a
+    ``threatlake.ml.rules.service_scan_rule`` can be applied per-row without a
     second pass over silver.
     """
     base = silver_df.filter(F.col("src_ip").isNotNull() & F.col("event_time").isNotNull())
@@ -96,17 +95,17 @@ def build_features(
     # threatlake.transform.silver.schema) - always true/false, safe to
     # cast straight to 0/1.
     is_login_attempt = F.col("credentials_attempted").cast("int")
+    # silver's source_event_type is "<service>.<event>", e.g. "SSH.CONNECT".
+    service = F.split(F.col("source_event_type"), r"\.").getItem(0)
 
     return base.select(
         "event_id",
         "src_ip",
         F.count(F.lit(1)).over(trailing_window).alias("events_by_src_ip_in_window"),
-        # collect_set (used here as a window aggregate) ignores nulls, so
-        # events with no dst_port (every HoneyDB event - see
-        # threatlake.transform.silver.honeydb) simply don't contribute a
-        # port to the count, rather than counting as a fake "null port".
-        F.size(F.collect_set("dst_port").over(trailing_window)).alias(
-            "distinct_dst_ports_touched_by_src_ip_in_window"
+        # collect_set ignores nulls, so an event with no source_event_type
+        # doesn't count as a fake extra "null service".
+        F.size(F.collect_set(service).over(trailing_window)).alias(
+            "distinct_services_touched_by_src_ip_in_window"
         ),
         F.sum(is_login_attempt).over(trailing_window).alias("login_attempts_by_src_ip_in_window"),
         is_login_attempt.alias("is_login_attempt"),

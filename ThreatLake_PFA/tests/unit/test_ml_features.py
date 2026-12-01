@@ -1,11 +1,11 @@
 """threatlake.ml.features.build_features: hand-computed trailing-window
 aggregates.
 
-Fixture, src_ip "1.1.1.1" (a simulated port-scan), 3 connect events 10s
-apart, all within the default 60s window, each touching a different port:
-  t=0    port 10  -> events_in_window=1, distinct_ports=1
-  t=10   port 11  -> events_in_window=2, distinct_ports=2
-  t=20   port 12  -> events_in_window=3, distinct_ports=3
+Fixture, src_ip "1.1.1.1" (a simulated service scan), 3 connect events 10s
+apart, all within the default 60s window, each on a different service:
+  t=0    SSH    -> events_in_window=1, distinct_services=1
+  t=10   HTTP   -> events_in_window=2, distinct_services=2
+  t=20   Redis  -> events_in_window=3, distinct_services=3
 
 src_ip "2.2.2.2" (a simulated brute-force), 2 login.failed events on the
 SAME port, one just inside the window and one just outside it:
@@ -42,12 +42,13 @@ def test_build_features_has_the_expected_columns(spark: SparkSession) -> None:
     validate_feature_frame(features.columns)  # should not raise
 
 
-def test_build_features_port_scan_shape(spark: SparkSession) -> None:
+def test_build_features_service_scan_shape(spark: SparkSession) -> None:
+    services = ["SSH", "HTTP", "Redis"]
     rows = [
         silver_row(
             event_id=f"scan-{i}",
             src_ip="1.1.1.1",
-            dst_port=10 + i,
+            source_event_type=f"{services[i]}.CONNECT",
             event_time=_BASE + timedelta(seconds=i * 10),
             credentials_attempted=False,
         )
@@ -58,7 +59,8 @@ def test_build_features_port_scan_shape(spark: SparkSession) -> None:
     assert by_id["scan-0"]["events_by_src_ip_in_window"] == 1
     assert by_id["scan-1"]["events_by_src_ip_in_window"] == 2  # noqa: PLR2004
     assert by_id["scan-2"]["events_by_src_ip_in_window"] == 3  # noqa: PLR2004
-    assert by_id["scan-2"]["distinct_dst_ports_touched_by_src_ip_in_window"] == 3  # noqa: PLR2004
+    assert by_id["scan-0"]["distinct_services_touched_by_src_ip_in_window"] == 1
+    assert by_id["scan-2"]["distinct_services_touched_by_src_ip_in_window"] == 3  # noqa: PLR2004
 
 
 def test_build_features_login_attempts_and_is_login_attempt_flag(spark: SparkSession) -> None:
@@ -88,16 +90,16 @@ def test_build_features_login_attempts_and_is_login_attempt_flag(spark: SparkSes
     assert by_id["brute-early"]["is_login_attempt"] == 1
 
 
-def test_build_features_null_dst_port_does_not_count_as_a_port(spark: SparkSession) -> None:
-    """An event with no dst_port (every HoneyDB event) - it must not inflate
-    distinct_dst_ports_touched (collect_set ignores nulls).
-    """
+def test_build_features_same_service_repeated_counts_once(spark: SparkSession) -> None:
+    """Many events on ONE service (the normal HoneyDB pattern) stay at 1,
+    and a null source_event_type doesn't count as an extra service."""
     rows = [
-        silver_row(event_id="a", src_ip="3.3.3.3", dst_port=22, event_time=_BASE),
-        silver_row(event_id="b", src_ip="3.3.3.3", dst_port=None, event_time=_BASE + timedelta(seconds=5)),
+        silver_row(event_id="a", src_ip="3.3.3.3", source_event_type="SSH.CONNECT", event_time=_BASE),
+        silver_row(event_id="b", src_ip="3.3.3.3", source_event_type="SSH.RX", event_time=_BASE + timedelta(seconds=2)),
+        silver_row(event_id="c", src_ip="3.3.3.3", source_event_type=None, event_time=_BASE + timedelta(seconds=5)),
     ]
     by_id = {r["event_id"]: r for r in _features_by_offset(spark, rows)}
-    assert by_id["b"]["distinct_dst_ports_touched_by_src_ip_in_window"] == 1
+    assert by_id["c"]["distinct_services_touched_by_src_ip_in_window"] == 1
 
 
 def test_build_features_drops_rows_missing_src_ip_or_event_time(spark: SparkSession) -> None:

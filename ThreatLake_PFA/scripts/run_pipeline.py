@@ -115,8 +115,8 @@ def main() -> None:
     training_result = train_anomaly(spark)
     print(training_result.summary())
 
-    # --- Step 5: score events (IsolationForest + the port-scan rule) --------------
-    _print_header("STEP 5 - SCORE (IsolationForest + threatlake.ml.rules.port_scan_rule)")
+    # --- Step 5: score events (IsolationForest + the service-scan rule) --------------
+    _print_header("STEP 5 - SCORE (IsolationForest + threatlake.ml.rules.service_scan_rule)")
     scoring_result = write_scored_events(spark)
     print(scoring_result.summary())
 
