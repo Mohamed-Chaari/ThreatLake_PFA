@@ -97,7 +97,7 @@ def main() -> None:
         "tier's coverage, not an error (see ARCHITECTURE.md)."
     )
     profiles.orderBy(F.col("total_events").desc()).select(
-        "src_ip", "total_events", "distinct_ports_hit", "geo.country", "geo.latitude",
+        "src_ip", "total_events", "distinct_services_hit", "geo.country", "geo.latitude",
         "geo.longitude", "attack_categories",
     ).show(10, truncate=40)
 

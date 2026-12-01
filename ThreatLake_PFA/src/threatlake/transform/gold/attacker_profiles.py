@@ -10,7 +10,10 @@ Columns:
   src_ip                    key.
   first_seen / last_seen     min/max(event_time).
   total_events                count(*).
-  distinct_ports_hit           count(distinct dst_port).
+  distinct_services_hit        count(distinct service), the service being
+                              the first part of source_event_type (SSH,
+                              HTTP, ...). HoneyDB has no ports, so this is
+                              the breadth measure (see threatlake.ml.rules).
   distinct_honeypots_hit        count(distinct source_type). Always 1 in
                               PFA (single-source, see ARCHITECTURE.md) -
                               kept as a real column rather than dropped,
@@ -69,7 +72,9 @@ def build_attacker_profiles(
         F.min("event_time").alias("first_seen"),
         F.max("event_time").alias("last_seen"),
         F.count(F.lit(1)).alias("total_events"),
-        F.countDistinct("dst_port").alias("distinct_ports_hit"),
+        F.countDistinct(F.split("source_event_type", r"\.").getItem(0)).alias(
+            "distinct_services_hit"
+        ),
         F.countDistinct("source_type").alias("distinct_honeypots_hit"),
         F.sort_array(F.collect_set("attack_category")).alias("attack_categories"),
     )
@@ -109,7 +114,7 @@ def build_attacker_profiles(
         "first_seen",
         "last_seen",
         "total_events",
-        "distinct_ports_hit",
+        "distinct_services_hit",
         "distinct_honeypots_hit",
         "attack_categories",
         "geo",
