@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch REAL events from HoneyDB's community sensor-data feed and write
 them into the landing zone as NDJSON, in the shape
-``config/schema/honeydb.py`` and ``threatlake.ingestion.bronze_transform``
+``threatlake/ingestion/honeydb_schema.py`` and ``threatlake.ingestion.bronze_transform``
 already expect.
 
 ENDPOINT: ``GET https://honeydb.io/api/sensor-data`` (no ``/mydata`` -

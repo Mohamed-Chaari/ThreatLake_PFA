@@ -15,8 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 # This file is src/threatlake/common/config.py, so the repo root is 4 levels up.
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CONFIG_DIR = REPO_ROOT / "config"
-CONFIG_FILE = CONFIG_DIR / "local.yaml"
+CONFIG_FILE = REPO_ROOT / "config" / "local.yaml"
 
 
 class _Section(BaseModel):

@@ -19,14 +19,15 @@ choices, the known limitations, and what is left for future work.
 ```
 src/threatlake/
   common/       config (local.yaml -> Settings), paths, SparkSession builder
-  ingestion/    bronze: landing NDJSON -> parsed Delta rows (+ quarantine)
+  ingestion/    bronze: landing NDJSON -> parsed Delta rows (+ quarantine),
+                and honeydb_schema.py (the raw JSON schema)
   transform/
     silver/     bronze -> one unified event schema (HoneyDB mapper)
     gold/       silver -> attacker_profiles, attack_timeline
   enrichment/   offline GeoIP lookups (MaxMind GeoLite2) for attacker_profiles
   ml/           features, IsolationForest training, service-scan rule, scoring
   api/          FastAPI app with two read-only routes
-config/         local.yaml (all settings) + schema/honeydb.py (raw JSON schema)
+config/         local.yaml (all settings)
 scripts/        fetch_honeydb.py, run_pipeline.py
 dashboard/      React + TypeScript app: Alerts, Attackers, Map
 tests/unit/     one test file per module
