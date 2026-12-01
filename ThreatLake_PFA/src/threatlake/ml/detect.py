@@ -55,7 +55,9 @@ def run_detection(spark: SparkSession, settings: Settings | None = None) -> pd.D
     """Silver -> per-IP features -> train + detect -> overwrite gold `alerts`."""
     settings = settings or get_settings()
     silver = spark.read.format("delta").load(silver_path("events", settings))
-    ip_features = build_ip_features(silver).toPandas()
+    # IsolationForest samples rows by position: a fixed row order (plus the
+    # fixed seed) makes every run on the same data give the same scores.
+    ip_features = build_ip_features(silver).toPandas().sort_values("src_ip", ignore_index=True)
 
     model = train_anomaly(ip_features, settings.ml.model_path)
     alerts = detect_alerts(ip_features, model)

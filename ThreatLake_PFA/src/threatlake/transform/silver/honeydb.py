@@ -1,107 +1,50 @@
-"""Bronze HoneyDB rows -> the unified silver event model.
+"""Silver: map bronze HoneyDB rows to the silver events table.
 
-Mapping (see threatlake.transform.silver.schema for shared field semantics):
-
-  event_time            to_timestamp(honeydb.date_time) - HoneyDB's
-                          payload carries no explicit timezone marker;
-                          treated as UTC consistent with every other
-                          timestamp this project handles (see
-                          threatlake.common.spark's UTC verification) and
-                          with standard honeypot/UTC logging convention -
-                          not independently confirmed against HoneyDB's
-                          own docs (their public API reference renders no
-                          static content to read), flagged here rather
-                          than asserted quietly.
-  source_event_type     f"{service}.{event}" (e.g. "SSH.CONNECT",
-                          "FTP.RX") - HoneyDB's own vocabulary, case
-                          preserved exactly as the API returns it.
-  src_ip                honeydb.remote_host - the attacker.
-  dst_ip / dst_port      HoneyDB's sensor-data feed never reports which
-                          local address/port a sensor is listening on -
-                          left null rather than guessed from `service`
-                          (e.g. inferring port 22 from "SSH" would be an
-                          invented fact, not an observed one).
-  src_port               Not present in the feed either - null.
-  protocol               lower(honeydb.protocol) - "tcp"/"udp".
-  session_id             honeydb.session
-  credentials_attempted  Always False: the community sensor-data feed
-                          never surfaces submitted credentials (unlike
-                          an SSH honeypot's own login logs), so
-                          attempted_username/attempted_password are
-                          always null too - a real, documented gap
-                          in the source, not a bug.
-  payload_hash            honeydb.data_hash
-  description             null - HoneyDB has no human-written free-text
-                          field; left
-                          null rather than synthesizing one from other
-                          fields and presenting it as source data.
-
-attack_category / severity - a flat, original, intentionally simple
-two-way split (see below); HoneyDB has no native concept of either.
-
-Dropped entirely (available via raw_ref -> bronze._raw): date, time,
-millisecond (all redundant with date_time), data/bytes (the raw hex
-payload and its length - real content, but out of scope for the unified
-event model).
+HoneyDB has no severity of its own, so a simple, documented split is used:
+a CONNECT is a "connection" (severity 1), anything else is a "service_probe" (severity 2).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from threatlake.transform.silver.schema import conform_to_silver_schema
-
-if TYPE_CHECKING:
-    from pyspark.sql import DataFrame
-
-__all__ = ["map_honeydb"]
-
-#: HoneyDB's own event taxonomy has no severity concept; the two-way
-#: split below is an original, documented, intentionally simple judgment
-#: call - flat because HoneyDB's feed gives little to distinguish on:
-#: no login/file-transfer/command events, only CONNECT/INFO/RX/TX
-#: against an emulated service.
-_CONNECT_EVENT = "CONNECT"
-_CONNECT_SEVERITY = 1
-_PROBE_SEVERITY = 2
+from threatlake.common.config import Settings
+from threatlake.common.paths import bronze_path, silver_path
+from threatlake.transform.silver.schema import SILVER_SCHEMA
 
 
-def map_honeydb(bronze_df: DataFrame) -> DataFrame:
-    """Map bronze rows with ``source_type = 'honeydb'`` to the unified silver model."""
-    df = bronze_df.filter((F.col("source_type") == "honeydb") & F.col("honeydb").isNotNull())
+def map_honeydb(bronze: DataFrame) -> DataFrame:
+    """One silver row per distinct HoneyDB event."""
+    event = F.col("honeydb")
+    is_connect = event["event"] == "CONNECT"
 
-    is_connect = F.col("honeydb.event") == _CONNECT_EVENT
-    attack_category = F.when(is_connect, F.lit("connection")).otherwise(F.lit("service_probe"))
-    severity = F.when(is_connect, F.lit(_CONNECT_SEVERITY)).otherwise(F.lit(_PROBE_SEVERITY))
-
-    mapped = df.select(
-        F.sha2(F.concat(F.col("source_type"), F.lit(":"), F.col("_record_hash")), 256).alias(
-            "event_id"
-        ),
-        F.to_timestamp(F.col("honeydb.date_time"), "yyyy-MM-dd HH:mm:ss.SSS").alias("event_time"),
-        F.col("ingest_date").alias("ingest_date"),
-        F.col("source_type").alias("source_type"),
-        F.concat(F.col("honeydb.service"), F.lit("."), F.col("honeydb.event")).alias(
-            "source_event_type"
-        ),
-        F.col("honeydb.remote_host").alias("src_ip"),
-        F.lit(None).cast("int").alias("src_port"),
-        F.lit(None).cast("string").alias("dst_ip"),
-        F.lit(None).cast("int").alias("dst_port"),
-        F.lower(F.col("honeydb.protocol")).alias("protocol"),
-        attack_category.alias("attack_category"),
-        severity.alias("severity"),
-        F.col("honeydb.session").alias("session_id"),
-        F.lit(False).alias("credentials_attempted"),
-        F.lit(None).cast("string").alias("attempted_username"),
-        F.lit(None).cast("string").alias("attempted_password"),
-        F.col("honeydb.data_hash").alias("payload_hash"),
-        F.lit(None).cast("string").alias("description"),
-        F.concat(F.col("source_type"), F.lit(":"), F.col("_record_hash")).alias("raw_ref"),
+    silver = bronze.select(
+        F.sha2(F.concat_ws(":", "source_type", "_record_hash"), 256).alias("event_id"),
+        F.to_timestamp(event["date_time"], "yyyy-MM-dd HH:mm:ss.SSS").alias("event_time"),
+        "ingest_date",
+        "source_type",
+        F.concat(event["service"], F.lit("."), event["event"]).alias("source_event_type"),
+        event["remote_host"].alias("src_ip"),
+        F.lower(event["protocol"]).alias("protocol"),
+        F.when(is_connect, "connection").otherwise("service_probe").alias("attack_category"),
+        F.when(is_connect, 1).otherwise(2).alias("severity"),
+        event["session"].alias("session_id"),
+        event["data_hash"].alias("payload_hash"),
+        F.concat_ws(":", "source_type", "_record_hash").alias("raw_ref"),
     )
-    # Bronze is append-only, so the same event can be in it twice (the same
-    # day fetched twice, or a file re-ingested after a crash). event_id is a
-    # hash of the raw line, so identical events share an event_id: keep one.
-    return conform_to_silver_schema(mapped.dropDuplicates(["event_id"]))
+    # Bronze only appends, so a day fetched twice is in it twice. Identical
+    # events share an event_id, so keeping one row per id removes the copies.
+    return silver.dropDuplicates(["event_id"]).select(
+        [F.col(f.name).cast(f.dataType) for f in SILVER_SCHEMA]
+    )
+
+
+def write_silver(spark: SparkSession, settings: Settings | None = None) -> DataFrame:
+    """Rebuild silver from all of bronze (overwrite, so re-runs never duplicate)."""
+    bronze = spark.read.format("delta").load(bronze_path("honeydb", settings))
+    silver = map_honeydb(bronze)
+    silver.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+        silver_path("events", settings)
+    )
+    return silver
