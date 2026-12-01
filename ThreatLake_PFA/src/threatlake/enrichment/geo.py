@@ -40,12 +40,12 @@ __all__ = ["GeoEnricher", "GeoInfo", "enrich_geo"]
 _RESULT_SCHEMA = StructType(
     [
         StructField("_geo_ip", StringType(), True),
-        StructField("geo_country", StringType(), True),
-        StructField("geo_city", StringType(), True),
-        StructField("geo_latitude", DoubleType(), True),
-        StructField("geo_longitude", DoubleType(), True),
-        StructField("geo_asn", IntegerType(), True),
-        StructField("geo_asn_org", StringType(), True),
+        StructField("country", StringType(), True),
+        StructField("city", StringType(), True),
+        StructField("latitude", DoubleType(), True),
+        StructField("longitude", DoubleType(), True),
+        StructField("asn", IntegerType(), True),
+        StructField("asn_org", StringType(), True),
     ]
 )
 
@@ -140,18 +140,7 @@ def enrich_geo(
         row[ip_column] for row in df.select(ip_column).distinct().collect() if row[ip_column]
     ]
 
-    def _row(ip: str) -> dict[str, object]:
-        info = asdict(enricher.lookup(ip))
-        return {
-            "_geo_ip": ip,
-            "geo_country": info["country"],
-            "geo_city": info["city"],
-            "geo_latitude": info["latitude"],
-            "geo_longitude": info["longitude"],
-            "geo_asn": info["asn"],
-            "geo_asn_org": info["asn_org"],
-        }
-
-    geo_df = spark.createDataFrame([_row(ip) for ip in distinct_ips], schema=_RESULT_SCHEMA)
+    lookups = [{"_geo_ip": ip, **asdict(enricher.lookup(ip))} for ip in distinct_ips]
+    geo_df = spark.createDataFrame(lookups, schema=_RESULT_SCHEMA)
 
     return df.join(geo_df, on=F.col(ip_column) == F.col("_geo_ip"), how="left").drop("_geo_ip")
