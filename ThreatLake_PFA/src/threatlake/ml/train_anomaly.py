@@ -25,12 +25,12 @@ API. See ARCHITECTURE.md's "Future extensions" section.
 COMBINED WITH A RULE, NOT INSTEAD OF ONE: IsolationForest's
 ``contamination`` parameter fixes a hard budget on how many events can be
 flagged per batch, and the model only says "unusual compared with this
-batch". A short, mild burst - such as one IP probing three services in
-four seconds (``distinct_services_touched_by_src_ip_in_window``, see
-``threatlake.ml.features``) - can look ordinary to it. On real data it
-flagged none of that IP's events. ``threatlake.ml.rules.service_scan_rule``
+batch". On real data, one IP probed SSH, PostgreSQL and HTTP within four
+seconds: the model flagged its events only once all three services were in
+the window (``distinct_services_touched_by_src_ip_in_window`` = 3), not
+the earlier events with two. ``threatlake.ml.rules.service_scan_rule``
 runs alongside this model for exactly that reason: a fixed-threshold rule
-has no budget and fires per event. See ``threatlake.ml.score_events`` for how the two are combined
+has no budget, fires per event, and its reason fits in one sentence. See ``threatlake.ml.score_events`` for how the two are combined
 into one ``is_anomaly`` flag with an ``alert_source`` that records which
 one(s) fired.
 """
