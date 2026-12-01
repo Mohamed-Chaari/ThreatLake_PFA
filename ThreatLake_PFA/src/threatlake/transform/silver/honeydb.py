@@ -101,4 +101,7 @@ def map_honeydb(bronze_df: DataFrame) -> DataFrame:
         F.lit(None).cast("string").alias("description"),
         F.concat(F.col("source_type"), F.lit(":"), F.col("_record_hash")).alias("raw_ref"),
     )
-    return conform_to_silver_schema(mapped)
+    # Bronze is append-only, so the same event can be in it twice (the same
+    # day fetched twice, or a file re-ingested after a crash). event_id is a
+    # hash of the raw line, so identical events share an event_id: keep one.
+    return conform_to_silver_schema(mapped.dropDuplicates(["event_id"]))

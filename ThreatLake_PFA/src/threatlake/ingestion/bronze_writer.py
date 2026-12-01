@@ -20,11 +20,12 @@ successful write, every file in that set is *moved* (not deleted) to
 audit trail while making the landing directory empty for the next run.
 This gives at-least-once, not exactly-once, ingestion: if the process
 dies between the Delta write succeeding and the move completing, the
-same file is re-ingested on the next run, producing duplicate bronze
-rows. That duplicate is harmless downstream - each silver ``event_id`` is
-a content hash of the bronze row (see
-``threatlake.transform.silver.schema``), so re-ingesting the same file
-twice produces the same event_id both times rather than two silver rows.
+same file is re-ingested on the next run. The same happens if the same
+day is fetched twice. Either way bronze then holds duplicate rows - bronze
+itself does not de-duplicate. Silver does: each ``event_id`` is a hash of
+the raw line, so duplicates share an event_id, and
+``threatlake.transform.silver.honeydb.map_honeydb`` keeps one row per
+event_id.
 """
 
 from __future__ import annotations

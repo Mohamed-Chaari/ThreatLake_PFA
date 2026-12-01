@@ -11,15 +11,12 @@ Prints real row counts and samples at every stage, so a run of this
 script is itself a demonstration that data actually flows through the
 whole system, not just that each module imports cleanly.
 
-SILVER IS A FULL RECOMPUTE, NOT AN INCREMENTAL APPEND: ThreatLake AI's
-streaming silver step appends incrementally and therefore needs a
-separate exact-match dedup pass (duplicate bronze rows - see
-threatlake.ingestion.bronze_writer's at-least-once note - would otherwise
-become duplicate silver rows). PFA's batch silver step instead reads the
-WHOLE bronze table and OVERWRITES the whole silver table on every run,
-the same idempotent-by-construction approach threatlake.transform.gold
-already uses for gold tables. That means re-running this script never
-produces duplicate silver rows, with no separate dedup module needed.
+SILVER IS A FULL RECOMPUTE, NOT AN INCREMENTAL APPEND: every run reads
+the WHOLE bronze table and OVERWRITES silver, like the gold tables, so
+re-running this script never stacks a second copy of silver. Duplicates
+that are already IN bronze (the same day fetched twice, or a file
+re-ingested - see threatlake.ingestion.bronze_writer) are removed by
+map_honeydb, which keeps one row per event_id.
 """
 
 from __future__ import annotations
