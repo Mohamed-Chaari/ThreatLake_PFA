@@ -163,9 +163,13 @@ cowrie.py` used to write its fabricated batch.
 
 **What changed, concretely:**
 
-- **Source**: `cowrie` (SSH/Telnet, synthetic) → `honeydb` (13 emulated
-  services — SSH, Telnet, FTP, HTTP, RDP, SIP, SNMP, Modbus, MSSQL,
-  PostgreSQL, Redis, LDAP, TFTP — real).
+- **Source**: `cowrie` (SSH/Telnet, synthetic) → `honeydb` (real). Not a
+  fixed, enumerable service list: two consecutive real 3,000-event pulls
+  already showed 13 and 15 distinct `service` values respectively (SSH,
+  Telnet, FTP, HTTP, RDP, SIP, SNMP, MySQL, Oracle, PostgreSQL, Redis,
+  Elasticsearch, VNC, LPD, TFTP among them) - whatever HoneyDB's
+  community sensors are actually emulating that day, not a fixed set
+  this project declares upfront.
 - **Data origin**: a fixed-seed Python generator fabricating background
   noise plus one injected port-scan burst and one injected brute-force
   burst → `honeydb`'s own community network, whatever actually happened
