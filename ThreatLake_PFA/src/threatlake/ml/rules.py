@@ -1,6 +1,6 @@
 """Lightweight, explicit rule-based detection - runs ALONGSIDE IsolationForest
 (threatlake.ml.train_anomaly), not instead of it. See
-threatlake.ml.inference.score_silver_events for how the two are combined.
+threatlake.ml.score_events for how the two are combined.
 
 WHY A RULE, GIVEN A TRAINED MODEL ALREADY EXISTS: threatlake.ml.train_anomaly's
 "KNOWN LIMITATION" section documents a specific, verified failure mode - on the

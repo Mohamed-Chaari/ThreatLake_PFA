@@ -1,280 +1,139 @@
 # Architecture
 
-ThreatLake PFA is a deliberate, focused subset of a larger original
-design (`ThreatLake_AI` — a separate project, not included here). This
-document explains what's here, why it's shaped the way it is, and —
-explicitly, not by omission — what was left out to keep this a
-learning-scoped project someone can read top to bottom and explain out
-loud.
+ThreatLake PFA is a deliberately small project: one real data source, a
+batch medallion pipeline, two detectors, a two-route API and a three-tab
+dashboard. Everything runs locally. This document walks the data flow
+stage by stage, explains the main design choices, states the known
+limitations plainly, and lists what is left for future work.
 
 ## Data flow
 
 ```
-data/landing/honeydb/*.ndjson
-        |  scripts/fetch_honeydb.py fetches these - REAL events, from
-        |  HoneyDB's community sensor-data feed (see "Real data, not
-        |  synthetic" below)
-        v
+HoneyDB API
+   |  scripts/fetch_honeydb.py: one authenticated HTTP call per page
+   v
+data/landing/honeydb/*.ndjson          (one JSON event per line)
+   |
 BRONZE   ingestion/bronze_writer.py + bronze_transform.py
-         parses each line against config/schema/honeydb.py, splits
-         malformed JSON into a quarantine table, appends the rest to
-         the bronze_honeydb Delta table (partitioned by ingest_date).
-        v
-SILVER   transform/silver/honeydb.py (map_honeydb) + schema.py
-         maps bronze rows to one unified event schema - the same shape
-         every honeypot source in the original project maps into.
-         Full recompute + overwrite on every pipeline run (see
-         scripts/run_pipeline.py's own docstring for why that means no
-         separate dedup step is needed here).
-        v
-GOLD     transform/gold/{attacker_profiles,attack_timeline}.py
-         two aggregated, analyst-facing Delta tables, each a full
-         recompute from silver, written idempotently (writer.py).
-         attacker_profiles is additionally geo-enriched (see below).
-        v
-ML       ml/train_anomaly.py fits an IsolationForest on ml/features.py's
-         trailing-window feature space and saves it with joblib.
-         ml/score_events.py loads that model, combines it with
-         ml/rules.py's port_scan_rule, and appends results to the
-         ml_scores Delta table - alert_source records whether the rule,
-         the model, or both flagged a given event.
-        v
-API      api/app.py exposes ml_scores+silver as GET /alerts,
-         attacker_profiles (incl. lat/lon) as GET /attacker_profiles(/{ip}),
-         and a guardrailed natural-language-to-SQL endpoint
-         (copilot/{guardrails,text_to_sql,prompts}.py) as
-         POST /copilot/query.
-        v
-DASHBOARD  a 3-tab React app: an alert list, an attacker map
-           (react-leaflet + OpenStreetMap), and a chat panel over the
-           copilot endpoint.
+   |     Parse each line against config/schema/honeydb.py. Lines that are
+   |     not valid JSON go to a quarantine table; the rest are appended to
+   |     bronze_honeydb, stamped with ingest time and a content hash.
+   |     Ingested files are moved (never deleted) to _processed/<date>/.
+   v
+SILVER   transform/silver/honeydb.py + schema.py
+   |     Map bronze rows to one unified event schema (event_time, src_ip,
+   |     attack_category, severity, ...). Full recompute + overwrite on
+   |     every run, so re-running never creates duplicates.
+   v
+GOLD     transform/gold/attacker_profiles.py, attack_timeline.py
+   |     attacker_profiles: one row per attacker IP (counts, first/last
+   |     seen, GeoIP location). attack_timeline: events per hour and
+   |     category. Both are full recomputes written with overwrite.
+   v
+ML       ml/features.py -> ml/train_anomaly.py -> ml/score_events.py
+   |     Trailing-window features per source IP; an IsolationForest is
+   |     trained on them and saved with joblib; every new event is scored
+   |     by the model AND by ml/rules.py's port-scan rule. Results are
+   |     appended to ml_scores with alert_source = ml | rule | both.
+   v
+API      api/app.py
+   |     GET /alerts            ml_scores joined with silver, flagged only
+   |     GET /attacker_profiles gold profiles, busiest first, with lat/lon
+   v
+DASHBOARD  dashboard/src: Alerts table, Attackers table, Map (Leaflet)
 ```
 
-## GeoIP enrichment and the Map tab
+`scripts/run_pipeline.py` runs bronze -> silver -> gold -> train -> score
+once and prints real row counts at every stage. `manage.sh start` wraps
+fetch + pipeline + starting the API and dashboard.
 
-`transform/gold/attacker_profiles.py` takes an optional `geo_enricher:
-GeoEnricher | None` parameter, wired to a real one in
-`scripts/run_pipeline.py`. `enrichment/geo.py` (`GeoEnricher`,
-`enrich_geo`) is reused byte-for-byte unmodified from ThreatLake_AI: it
-reads two local MaxMind GeoLite2 `.mmdb` files (City, ASN) via the
-official `geoip2` client - fully offline, no network call, no API key,
-just a free MaxMind account to download the databases from
-<https://www.maxmind.com/en/geolite2/signup>. The two files
-(`GeoLite2-City.mmdb`, `GeoLite2-ASN.mmdb`, ~65MB/~12MB) live at
-`data/geoip/` - gitignored (see `.gitignore`'s `data/` entry), same
-pattern as every other lakehouse artifact this project produces or
-consumes locally.
+## Measured on a real run
 
-An IP that doesn't resolve (private/reserved range, or simply outside
-MaxMind's free-tier coverage) yields a present struct with null fields,
-never a missing column or an error - `enrichment/geo.py`'s own docstring
-calls this out explicitly: a missing *database file* is a configuration
-error (raised at construction), but an unresolvable *IP* is normal.
-Measured on a real run against HoneyDB data (3,000 events fetched via
-`scripts/fetch_honeydb.py`, 2026-08-25): **94 of 94 distinct attacker IPs
-resolved to a real lat/lon** - a real internet-scanner population is
-overwhelmingly datacenter/cloud-hosted, so it resolves at a much higher
-rate than the old synthetic generator's uniformly-random octets did (61
-of 62). Not every run will hit 100% - a private/reserved-range IP or a
-free-tier coverage gap is still normal, not an error - but this is what
-one real day of HoneyDB traffic actually looked like. That ratio is
-reported by `run_pipeline.py` on every run rather than assumed.
+Fresh lakehouse, one HoneyDB fetch for 2026-11-30 (default 3,000 events,
+which covers the first ~30 minutes of that day):
 
-The dashboard's Map tab (`dashboard/src/MapView.tsx`) fetches
-`GET /attacker_profiles`, filters to the rows with a non-null lat/lon,
-and plots each as a circle marker on an OpenStreetMap base layer via
-`react-leaflet` - radius scaled by `total_events`, click for a popup
-showing `src_ip` and its event count. No clustering, no heatmap, no
-filters: one map, real markers, real data.
+| Stage | Rows |
+|---|---|
+| Bronze (`bronze_honeydb`) | 3,000 written, 0 quarantined |
+| Silver (`events`) | 3,000 |
+| Gold `attacker_profiles` | 147 attacker IPs, 147 of 147 geo-located |
+| Gold `attack_timeline` | 2 (one hour x two categories) |
+| IsolationForest | 51 of 3,000 events flagged (1.7%, contamination=0.02) |
+| `ml_scores` / `GET /alerts` | 3,000 scored, 51 alerts: 51 `ml`, 0 `rule`, 0 `both` |
 
-`reputation_score` (AbuseIPDB) is the one enrichment ThreatLake AI has
-that PFA still doesn't - see "Future extensions" below for why.
+## Design choices
 
-## Why batch, not streaming
+**Configuration in one file.** `config/local.yaml` is loaded into a small
+pydantic `Settings` model (`common/config.py`). Unknown keys are rejected,
+so a typo fails loudly. There are no environment-variable overrides; tests
+build their own `Settings` pointing at a temp directory.
 
-The original project runs a live Structured Streaming path (bronze and
-silver stream continuously, a websocket pushes new alerts as they're
-scored) alongside a separately-scheduled batch gold job. PFA has no
-live data source to stream from — `scripts/fetch_honeydb.py` fetches one
-real batch of already-happened events per invocation, not a live feed —
-so every one of those moving parts (checkpointing,
-watermark-based dedup, a streaming-vs-batch decoupling story, a
-websocket poll loop) would be complexity with nothing to exercise. A
-single `scripts/run_pipeline.py` script that runs the whole chain once
-and prints what happened at each stage is what's actually needed to
-demonstrate the same architecture.
+**UTC everywhere.** `common/spark.py` sets `TZ=UTC` before the JVM
+starts. `spark.sql.session.timeZone=UTC` alone is not enough: when PySpark
+hands a timestamp back to Python it uses the JVM's OS timezone, which
+would shift every `event_time` on a non-UTC machine.
+`tests/unit/test_spark_timezone.py` checks the round trip.
 
-## Why two gold tables, not five
+**Batch, not streaming.** HoneyDB is fetched as a batch of events that
+already happened, so a streaming engine would have nothing live to
+process. One script that runs the whole chain is easier to run, test and
+explain.
 
-The original also builds `service_targeting`, `credential_intelligence`,
-and `campaign_candidates`. PFA keeps `attacker_profiles` and
-`attack_timeline` — enough to show the aggregation pattern (full
-recompute, idempotent overwrite, one shared writer) without three more
-near-identical `groupBy`/`agg` modules that would teach the same lesson
-a third and fourth time.
+**Silver and gold are full recomputes.** Each run overwrites them from
+the layer below. That is simple and always correct at this data size. The
+trade-off: it would get slow at much larger volumes, where incremental
+MERGE updates would be needed.
 
-## Why two detectors, not three
+**Two detectors.** IsolationForest is unsupervised: honeypot data has no
+"attack / not attack" labels, so the model can only flag events that are
+unusual compared with the rest of the batch. It is evaluated by how many
+events it flags, not by accuracy. The port-scan rule is a fixed threshold
+(more than 5 distinct destination ports from one IP within the trailing
+window). It fires per event, with no fixed quota of alerts per batch.
 
-The original also trains a supervised XGBoost classifier against a
-labeled benchmark dataset (UNSW-NB15), and runs an ablation study
-comparing a "full feature set" arm against a "benchmark-transferable"
-arm to measure how much accuracy is lost when only honeypot-observable
-features are used. That entire methodology exists to answer one
-question: *how well does a benchmark-trained classifier generalize to
-live honeypot data it was never trained on?* It's a real, defensible
-research question, and a substantial one — not a small addition on top
-of the two detectors kept here. PFA keeps only the unsupervised path
-(IsolationForest, trained directly on unlabeled honeypot data — no
-benchmark, no labels, no transfer question) plus the port-scan rule.
+**GeoIP is offline.** `enrichment/geo.py` reads local MaxMind GeoLite2
+files: no network call, no API key at run time. An IP that does not
+resolve (private range, database gap) gets null coordinates. That is
+normal, not an error.
 
-`ml/features.py` follows from the same decision: the original's feature
-module is built around a strict "shared feature space" contract so a
-classifier trained on benchmark data can later score honeypot data —
-most of that module's size is the enumeration of exactly which UNSW-NB15
-columns do and don't have a honeypot equivalent. With no classifier and
-no benchmark, PFA's `features.py` only builds the small, honeypot-native
-feature set the two detectors actually consume.
+**joblib, not MLflow.** One model, trained once per run. A
+`joblib.dump`/`joblib.load` round trip is the whole persistence story.
 
-## Why one honeypot source, not four
+## Known limitations (stated, not hidden)
 
-The original ingests cowrie, suricata, dionaea, and heralding, each with
-its own bronze schema and silver mapper, all converging on the same
-unified silver event shape. Adding a second source is mechanically a new
-`config/schema/<source>.py` file, a new `transform/silver/<source>.py`
-mapper, and one more entry in `ingestion/schemas.SOURCE_TYPES` — the
-architecture doesn't change, only the number of sources feeding it. PFA
-keeps exactly one active source because a second/third/fourth
-near-identical mapper wouldn't teach a different lesson than the first —
-the point of this project is the pipeline, not the breadth of sources
-feeding it.
+HoneyDB's community feed is real, but thin. Per event it carries the
+service, the event type (`CONNECT`/`INFO`/`RX`/`TX`), the attacker IP, a
+session id and a payload hash. Some consequences:
 
-## Real data, not synthetic: why HoneyDB
+- **No destination port, so the port-scan rule never fires on real
+  data.** `dst_port` is null for every HoneyDB event, so the
+  distinct-ports feature is always 0 and the rule's threshold is never
+  reached. The 0 `rule` alerts in the table above are this limitation, not
+  a bug. The rule is unit-tested and works on data that has ports. It is
+  kept because it is the right detector for a source that reports them.
+  For now, IsolationForest produces every real alert.
+- **No credentials.** `credentials_attempted` is always false, so the
+  login-attempt features are always 0 as well.
+- **Coarse categories.** Only two `attack_category` values occur
+  (`connection` = severity 1, `service_probe` = severity 2). HoneyDB has
+  no severity concept of its own, so this split is a simple, documented
+  choice.
+- **A default fetch is a short time window.** 3,000 events cover about
+  half an hour of a day, so `attack_timeline` is small. Use
+  `--target-events` or `--date` to fetch more.
 
-**PFA now ingests real events.** The active source is
-[HoneyDB](https://honeydb.io)'s community sensor-data feed
-(`GET /api/sensor-data`) — real connections from real internet scanners
-and bots, hitting real honeypot sensors run by HoneyDB's community, not
-data this project invented. `scripts/fetch_honeydb.py` fetches it over a
-plain authenticated HTTP call (`X-HoneyDb-ApiId`/`X-HoneyDb-ApiKey`
-headers — same "small, auditable HTTP call over a new SDK dependency"
-choice `copilot/text_to_sql.py` already made for Gemini) and writes it as
-NDJSON into the landing zone, exactly where `scripts/generate_synthetic_
-cowrie.py` used to write its fabricated batch.
+## Future work
 
-**What changed, concretely:**
-
-- **Source**: `cowrie` (SSH/Telnet, synthetic) → `honeydb` (real). Not a
-  fixed, enumerable service list: two consecutive real 3,000-event pulls
-  already showed 13 and 15 distinct `service` values respectively (SSH,
-  Telnet, FTP, HTTP, RDP, SIP, SNMP, MySQL, Oracle, PostgreSQL, Redis,
-  Elasticsearch, VNC, LPD, TFTP among them) - whatever HoneyDB's
-  community sensors are actually emulating that day, not a fixed set
-  this project declares upfront.
-- **Data origin**: a fixed-seed Python generator fabricating background
-  noise plus one injected port-scan burst and one injected brute-force
-  burst → `honeydb`'s own community network, whatever actually happened
-  that day.
-- **`ingestion/schemas.SOURCE_TYPES`**: `("cowrie",)` → `("honeydb",)`.
-  `config/schema/cowrie.py`, `transform/silver/cowrie.py`, and
-  `scripts/generate_synthetic_cowrie.py` are all still here, still
-  tested (`tests/unit/test_silver_mappers.py`), and still fully
-  functional — just not registered in `SOURCE_TYPES`, so
-  `write_bronze("cowrie", ...)` would now reject with a clear
-  `SchemaError` rather than silently doing something. Swapping back is a
-  one-line change to that tuple plus re-pointing `scripts/run_pipeline.py`
-  at `map_cowrie` — the mechanism this whole section already describes
-  for *adding* a source works identically for *reactivating* one.
-
-**Honest limitations of HoneyDB's feed vs. Cowrie's, documented rather
-than hidden** (see `transform/silver/honeydb.py`'s own module docstring
-for the full field-by-field reasoning):
-
-- **Flat, 2-way severity** (`connection` / `service_probe`, severity 1 or
-  2) instead of Cowrie's 8-way `eventid`-keyed table (severity 1–5).
-  HoneyDB's own event taxonomy is `CONNECT`/`INFO`/`RX`/`TX` — far
-  coarser than Cowrie's per-action `eventid` strings, so there is
-  genuinely less structure to build a richer taxonomy from without
-  inventing distinctions the source data doesn't carry.
-- **No credentials ever**: `credentials_attempted` is always `False`,
-  `attempted_username`/`attempted_password` always `null`. The community
-  sensor-data feed never surfaces submitted credentials the way Cowrie's
-  `login.success`/`login.failed` events do — this project doesn't
-  reconstruct them from the raw `data` payload (hex-encoded bytes,
-  dropped rather than parsed; see the mapper's own docstring for what's
-  dropped and why).
-- **No destination context**: `dst_ip`/`dst_port`/`src_port` are always
-  `null` — the feed never reports which local address/port a sensor was
-  listening on, or the attacker's source port. Inferring a port from
-  `service` (e.g. assuming "SSH" means port 22) would be a guess
-  presented as fact; left null instead, the same "don't invent what
-  wasn't observed" rule `config/schema/cowrie.py`'s own docstring already
-  follows for fields it couldn't confirm.
-- **No human-written `description`**: Cowrie's `message` field is
-  free text written by Cowrie itself; HoneyDB has no equivalent, so
-  `description` is `null` rather than synthesized from other fields and
-  presented as if it came from the source.
-
-None of this is a defect in the swap — it is what real HoneyDB data
-actually looks like, mapped honestly rather than padded out to match
-Cowrie's richer (but synthetic) shape.
-
-## Why joblib, not MLflow
-
-The original tracks every training run through MLflow — parameters,
-metrics, a registered model with staged versions
-(`models:/name/Staging`). That's real, useful machinery for a system
-with a retraining schedule and multiple models competing for a
-deployment slot. PFA trains one IsolationForest, once, per pipeline run;
-a plain `joblib.dump`/`joblib.load` round-trip is the whole persistence
-story, and is something a reader can hold in their head without also
-learning MLflow's tracking/registry API.
-
-## The copilot guardrail chain
-
-`POST /copilot/query` is three strictly separate steps, unchanged from
-the original design:
-
-1. `copilot/text_to_sql.py` asks an LLM (Gemini) for SQL. Its output is
-   never trusted.
-2. `copilot/guardrails.py` — the ONLY thing that decides whether that
-   SQL is allowed to run. Parses it with `sqlglot` and inspects the
-   resulting AST (not a regex over the raw text): rejects anything that
-   isn't a bare `SELECT`/`UNION`/`INTERSECT`/`EXCEPT`, rejects any table
-   reference outside `ALLOWED_TABLES`, rejects a qualified
-   (catalog/schema-prefixed) table name, and rewrites the `LIMIT` clause
-   to a server-side cap regardless of what was asked for. A raw keyword
-   scan runs first and rejects `DROP`/`DELETE`/etc. even inside a SQL
-   comment.
-3. The now-validated SQL runs against temp views registered for exactly
-   `ALLOWED_TABLES` — not the live gold Delta tables directly — so
-   nothing this endpoint does can ever reach bronze, silver, or
-   ml_scores even if steps 1–2 had a bug.
-
-The one edit made to this file for PFA: `ALLOWED_TABLES` is trimmed from
-the original's 5 gold tables to PFA's 2 (`attacker_profiles`,
-`attack_timeline`). Everything else — the AST checks, the keyword scan,
-the row-limit rewrite — is unmodified.
-
-## Future extensions
-
-Documented honestly, not hidden: this is what a next iteration would add,
-each one a real, scoped piece of work rather than a small tweak.
-
-- **Structured Streaming** for bronze/silver, decoupled from a
-  separately-scheduled gold job, with a live-push alerts endpoint.
-- **Three more honeypot sources** (suricata, dionaea, heralding) — same
-  mapper pattern, extending `ingestion/schemas.SOURCE_TYPES`.
-- **Three more gold tables**: `service_targeting`, `credential_intelligence`,
-  `campaign_candidates`.
-- **A supervised classifier** trained on a labeled benchmark dataset
-  (e.g. UNSW-NB15), applied to honeypot data, with an ablation study
-  measuring the cost of the benchmark-to-honeypot feature-transfer gap.
-- **IP reputation** (AbuseIPDB) alongside the GeoIP enrichment
-  `attacker_profiles` already has - a second, genuinely optional
-  best-effort lookup this project leaves out only because it needs a
-  real (rate-limited, signup-gated) API key.
-- **MLflow** tracking and model-registry-based staged deployment, once
-  there's more than one model or a retraining schedule to manage.
-- **A Databricks deployment target** — the original's `Settings`/paths
-  design already separates logical config from physical location
-  specifically to make this a config change, not a rewrite.
+- **SOC copilot**: natural-language questions turned into SQL by an LLM.
+  The SQL would be validated against an AST allow-list (SELECT only, gold
+  tables only, capped LIMIT) before it runs. Removed from this version to
+  keep the scope explainable. It is in git tag `v1-full`.
+- **Multi-source ingestion**: more honeypots (e.g. Cowrie for SSH
+  credentials and commands, Suricata for network alerts). Each would be
+  one schema file plus one silver mapper into the same unified schema. A
+  source that reports ports would also let the port-scan rule fire.
+- **Streaming**: Structured Streaming for bronze and silver, with a live
+  alerts feed, once there is a live source to read from.
+- **Supervised classification**: a classifier trained on a labeled
+  benchmark dataset (e.g. UNSW-NB15). The question to measure is how well
+  it transfers to honeypot traffic it was never trained on.
