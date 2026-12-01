@@ -11,8 +11,8 @@ breakdown from a category-only rollup - is not, so this grain is kept rather
 than pre-aggregating a dimension away.
 
 ``dst_port`` is nullable and kept that way: rows for application-layer
-events with no destination context (e.g. a Cowrie command-input event - see
-threatlake.transform.silver.cowrie) group together under a null port rather
+events with no destination context (HoneyDB never reports one - see
+threatlake.transform.silver.honeydb) group together under a null port rather
 than being dropped or assigned an invented sentinel value.
 
 Idempotent write: see threatlake.transform.gold.writer.

@@ -1,75 +1,44 @@
-"""The unified security event model - the one schema every honeypot source
-gets mapped into.
+"""The unified security event model every honeypot source is mapped into.
 
-See the module docstrings in ``threatlake.transform.silver.<source>`` for the
-field-by-field mapping and drop rationale for each of the four sources. The
-short version, documented once here rather than repeated in each mapper:
+Today one source (HoneyDB) is mapped here - see
+``threatlake.transform.silver.honeydb`` for its field-by-field mapping. The
+schema is source-neutral on purpose, so a second source would only need a
+new mapper, not a new silver table.
 
 event_id
     ``sha2(source_type || ':' || _record_hash, 256)``. A content hash, not a
-    random UUID: re-processing the same bronze row (e.g. after the
-    at-least-once re-ingestion gap documented in
-    ``threatlake.ingestion.bronze_writer``) always produces the same
-    event_id, which is what makes exact-duplicate dedup
-    (``threatlake.transform.silver.dedup``) possible.
+    random UUID: re-processing the same bronze row (the at-least-once gap
+    documented in ``threatlake.ingestion.bronze_writer``) always produces
+    the same event_id, so a re-ingested file can't create a second event.
 
 event_time
-    The event's own timestamp (UTC), not ingestion time. Null when a source's
-    timestamp is missing or unparseable - the row is still kept, just without
-    a confirmed event time.
+    The event's own timestamp (UTC), not ingestion time. Null when the
+    source timestamp is missing or unparseable - the row is still kept.
 
 attack_category
-    A small, original, coarse taxonomy chosen for cross-source filtering, NOT
-    derived from any external standard: recon, credential_access,
+    A small, original, coarse taxonomy (recon, credential_access,
     command_execution, malware_delivery, network_intrusion, service_probe,
-    service_start, session_summary, connection, network_flow, other. Suricata
-    keeps its own much richer rule category/signature text in `description`;
-    attack_category only says "an alert fired" (network_intrusion) so its
-    vocabulary stays comparable to the other three sources.
+    service_start, session_summary, connection, network_flow, other). Not
+    derived from an external standard. HoneyDB only produces two of these
+    (connection, service_probe); the rest exist so a richer source can be
+    added later without changing the schema.
 
 severity
-    Normalized to 1-5, 5 = most severe/critical, 1 = informational. Chosen
-    deliberately opposite to Suricata's native scale, where 1 is the highest
-    priority - seeing "severity 5" mean "worst" is the more common SOC/
-    dashboard convention, so Suricata's severity is inverted on the way in
-    (native 1 -> 5, 2 -> 3, 3 -> 1). The other three sources have no native
-    severity concept at all; their mapping is an original, documented,
-    intentionally simple per-eventid/connection-type judgment call - see each
-    mapper.
+    Normalized to 1-5, 5 = most severe. HoneyDB has no native severity, so
+    its mapper assigns a documented, intentionally simple value.
 
 credentials_attempted / attempted_username / attempted_password
-    credentials_attempted is always true/false (never null): every source
-    either has a concept of a credential-submission event or firmly doesn't
-    (e.g. Suricata's alert/flow event types never carry one). The attempted
-    username/password are a superset addition beyond the requested minimum
-    fields - dropping attacker-submitted credentials would be a real loss on
-    a project where one of the four sources (Heralding) exists specifically
-    to harvest them. Note: Heralding's *confirmed* schema (see
-    config/schema/heralding.py) only carries a count of auth attempts, not
-    the credential values themselves - so credentials_attempted can be true
-    for a Heralding row while attempted_username/password stay null.
+    credentials_attempted is always true/false, never null. HoneyDB's feed
+    never carries credentials, so for it this is always False and the
+    username/password stay null.
 
 payload_hash
-    A hash of a captured file/binary artifact, sourced from the honeypot's
-    own hash (never recomputed here - bronze never sees the raw bytes, only
-    parsed metadata). Populated only for Cowrie file_download/file_upload
-    events (`shasum`). Null for Dionaea despite malware capture being its
-    core purpose: the confirmed Dionaea schema (config/schema/dionaea.py)
-    does not include a download/artifact-hash field - see that module's
-    docstring for why it was left out rather than guessed.
+    The honeypot's own hash of the captured payload (never recomputed here).
 
 raw_ref
-    ``source_type || ':' || _record_hash`` - unhashed and directly usable to
-    look up the exact bronze row and its full raw JSON:
-    ``SELECT * FROM bronze.raw_events WHERE source_type = split(raw_ref, ':')[0]
-    AND _record_hash = split(raw_ref, ':')[1]``.
-
-Dropped from every source (available via raw_ref, not carried into silver):
-free-text fields with no analytic structure beyond what `description`
-already summarizes (Suricata's full alert.metadata map, Cowrie's `message`,
-Dionaea's p0f fingerprint detail, Suricata's raw L4 `proto` once app_proto is
-known). None of this is destroyed - raw_ref always resolves back to the full
-bronze row, `_raw` included.
+    ``source_type || ':' || _record_hash`` - resolves back to the exact
+    bronze row and its full raw JSON (``_raw``), so nothing dropped from
+    silver is ever lost.
 """
 
 from __future__ import annotations

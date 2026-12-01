@@ -1,20 +1,8 @@
-"""Pure bronze transforms for cowrie ingestion.
+"""Pure bronze transforms: stamp metadata, parse JSON, split out malformed lines.
 
 Every function here is a plain column-expression transform - no
-``.count()``, ``.collect()``, ``.first()``, or other Spark action, and no
-I/O. Keeping this module action-free is what makes it safe to test
-without a live SparkSession action being forced at import time, and keeps
-the parse/quarantine-split logic in one place regardless of how many call
-sites end up needing it.
-
-ThreatLake AI runs this same shape of transform for four honeypot sources
-sharing one silver-facing "unified bronze shape" (metadata + all four
-sources' struct columns, three of them always null on any given row) -
-see that project's own ``expand_to_unified_bronze_shape``. With exactly
-one source (cowrie), that reconstruction step has nothing to do: bronze
-rows are already metadata + a single populated ``cowrie`` struct column,
-which is exactly the shape ``threatlake.transform.silver.cowrie.map_cowrie``
-expects, so it is not carried over here.
+``.count()``, ``.collect()`` or other Spark action, and no I/O - so the
+parse/quarantine logic can be tested in isolation and lives in one place.
 """
 
 from __future__ import annotations
@@ -87,7 +75,7 @@ def split_quarantine(df: DataFrame) -> tuple[DataFrame, DataFrame]:
 def finalize_bronze(df: DataFrame, source_type: str) -> DataFrame:
     """Project to metadata + ``source_type``'s own populated struct column -
     the physical shape of the bronze table, and exactly what
-    ``threatlake.transform.silver.cowrie.map_cowrie`` expects to read.
+    ``threatlake.transform.silver.honeydb.map_honeydb`` expects to read.
     """
     parsed_field_names = [f.name for f in source_schema(source_type).fields]
     populated = F.struct(*[F.col(f"_parsed.{name}").alias(name) for name in parsed_field_names])

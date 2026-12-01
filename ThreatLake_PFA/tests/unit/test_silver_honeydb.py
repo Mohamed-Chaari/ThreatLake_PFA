@@ -84,7 +84,7 @@ def test_map_honeydb_maps_connect_fields(spark: SparkSession) -> None:
 
 def test_map_honeydb_never_reports_credentials(spark: SparkSession) -> None:
     """The community sensor-data feed never surfaces submitted credentials -
-    unlike Cowrie, credentials_attempted is always False, regardless of event."""
+    the feed has no login events, so credentials_attempted is always False, regardless of event."""
     df = _bronze_df(spark, _bronze_row(event="RX", service="SSH"))
     row = map_honeydb(df).collect()[0]
     assert row["credentials_attempted"] is False

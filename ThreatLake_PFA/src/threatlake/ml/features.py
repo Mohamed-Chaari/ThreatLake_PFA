@@ -102,8 +102,8 @@ def build_features(
         "src_ip",
         F.count(F.lit(1)).over(trailing_window).alias("events_by_src_ip_in_window"),
         # collect_set (used here as a window aggregate) ignores nulls, so
-        # events with no dst_port (e.g. a cowrie.command.input event - see
-        # threatlake.transform.silver.cowrie) simply don't contribute a
+        # events with no dst_port (every HoneyDB event - see
+        # threatlake.transform.silver.honeydb) simply don't contribute a
         # port to the count, rather than counting as a fake "null port".
         F.size(F.collect_set("dst_port").over(trailing_window)).alias(
             "distinct_dst_ports_touched_by_src_ip_in_window"

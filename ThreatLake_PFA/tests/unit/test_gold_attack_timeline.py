@@ -40,7 +40,7 @@ def test_build_attack_timeline_buckets_by_hour_category_port(spark: SparkSession
 
 
 def test_build_attack_timeline_null_port_is_its_own_bucket(spark: SparkSession) -> None:
-    """A cowrie.command.input event has no dst_port context - it groups
+    """An event with no dst_port context (every HoneyDB event) - it groups
     under a null port rather than being dropped."""
     df = build_silver_df(
         spark,

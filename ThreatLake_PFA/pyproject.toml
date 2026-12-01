@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "threatlake-pfa"
 version = "0.1.0"
-description = "ThreatLake PFA - a focused, submittable subset of ThreatLake AI: cowrie honeypot ingestion, a batch Bronze/Silver/Gold Delta lakehouse, two attack detectors, and a small read-only API + dashboard."
+description = "ThreatLake PFA - HoneyDB honeypot ingestion, a batch Bronze/Silver/Gold Delta lakehouse, two attack detectors, and a small read-only API + dashboard."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
