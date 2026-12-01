@@ -11,6 +11,16 @@ API key can read). Paginated via ``from-id``, ~1000 events per page -
 confirmed against a real authenticated call, not HoneyDB's own docs
 (their public API reference renders no static content a fetch can read).
 
+SPREAD ACROSS THE DAY: reading pages one after another only covers the
+first ~30 minutes of a day (3,000 events). Instead, this script samples
+``--slices`` pages spread evenly over the whole day. That works because
+``from-id`` is an event-id cursor that grows through the day and accepts
+any value (verified: jumping to the middle cursor returned mid-day events):
+  1. page 1 of the day        -> cursor near the day's first event
+  2. page 1 of the NEXT day   -> cursor near the day's last event
+  3. evenly spaced cursors in between, one page (~1000 events) each
+Requests = slices + 1 (default 6 slices -> 7 requests, ~6,000 events).
+
 AUTH: a direct ``requests`` call with the ``X-HoneyDb-ApiId``/
 ``X-HoneyDb-ApiKey`` headers, not the ``honeydb`` SDK package - a small,
 auditable HTTP call instead of a new dependency.
@@ -23,7 +33,7 @@ Real env vars already set in the shell take priority over ``.env``.
 Usage::
 
     python scripts/fetch_honeydb.py
-    python scripts/fetch_honeydb.py --date 2026-08-25 --target-events 2000
+    python scripts/fetch_honeydb.py --date 2026-08-25 --slices 8
 """
 
 from __future__ import annotations
@@ -47,9 +57,8 @@ _ENV_FILE = _REPO_ROOT / ".env"
 
 _API_URL = "https://honeydb.io/api/sensor-data"
 _REQUEST_TIMEOUT_SECONDS = 30
-_EVENTS_PER_PAGE = 1000  # observed page size - not documented, confirmed empirically
-_DEFAULT_TARGET_EVENTS = 3000
-_MAX_PAGES = 10  # safety cap, independent of --target-events
+_DEFAULT_SLICES = 6
+_MAX_SLICES = 9  # keeps one fetch at <= 10 API requests
 
 
 class HoneyDBFetchError(RuntimeError):
@@ -107,24 +116,28 @@ def _fetch_page(
     return events, next_from_id
 
 
-def fetch_events(date: str, target_events: int) -> list[dict[str, Any]]:
-    """Page through HoneyDB's community feed for ``date`` until either
-    ``target_events`` is reached, a page comes back short (that day's
-    data is exhausted), or ``_MAX_PAGES`` is hit.
-    """
+def fetch_events(date: str, slices: int) -> list[dict[str, Any]]:
+    """Fetch ``slices`` pages spread evenly across ``date`` (see module docstring)."""
     api_id, api_key = _credentials()
     session = requests.Session()
     session.headers.update({"X-HoneyDb-ApiId": api_id, "X-HoneyDb-ApiKey": api_key})
 
-    events: list[dict[str, Any]] = []
-    from_id: int | None = None
-    for page in range(1, _MAX_PAGES + 1):
-        page_events, next_from_id = _fetch_page(session, date, from_id)
-        events.extend(page_events)
-        print(f"  page {page}: {len(page_events)} events (from_id -> {next_from_id})")
-        if len(page_events) < _EVENTS_PER_PAGE or len(events) >= target_events:
-            break
-        from_id = next_from_id
+    # 1. The day's first page; its cursor marks where the day starts.
+    events, day_start = _fetch_page(session, date, None)
+    print(f"  slice 1/{slices}: {len(events)} events (start of day)")
+
+    # 2. The next day's first cursor marks where this day ends.
+    next_day = (datetime.fromisoformat(date) + timedelta(days=1)).date().isoformat()
+    _, day_end = _fetch_page(session, next_day, None)
+    if day_start is None or day_end is None:
+        raise HoneyDBFetchError(f"Could not find the id range of {date} - pick a finished day.")
+
+    # 3. One page at each evenly spaced cursor in between.
+    step = (day_end - day_start) // slices
+    for i in range(1, slices):
+        page, _ = _fetch_page(session, date, day_start + i * step)
+        events.extend(page)
+        print(f"  slice {i + 1}/{slices}: {len(page)} events")
     return events
 
 
@@ -150,15 +163,17 @@ def main() -> None:
         "full day's worth of events, unlike a partially-elapsed 'today').",
     )
     parser.add_argument(
-        "--target-events",
+        "--slices",
         type=int,
-        default=_DEFAULT_TARGET_EVENTS,
-        help=f"stop once at least this many events are fetched (default: {_DEFAULT_TARGET_EVENTS}).",
+        default=_DEFAULT_SLICES,
+        choices=range(1, _MAX_SLICES + 1),
+        metavar=f"1-{_MAX_SLICES}",
+        help=f"pages to sample across the day, ~1000 events each (default: {_DEFAULT_SLICES}).",
     )
     args = parser.parse_args()
 
     print(f"Fetching real HoneyDB community sensor-data for {args.date}...")
-    events = fetch_events(args.date, args.target_events)
+    events = fetch_events(args.date, args.slices)
     if not events:
         raise HoneyDBFetchError(
             f"HoneyDB returned zero events for {args.date} - try a different --date."
