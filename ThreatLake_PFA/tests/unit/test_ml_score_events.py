@@ -1,6 +1,6 @@
 """threatlake.ml.score_events: combines the trained IsolationForest with
 threatlake.ml.rules.port_scan_rule into one is_anomaly flag, attributed
-via alert_source. Also covers the append-only "don't re-score" behavior."""
+via alert_source. Also checks that re-running overwrites rather than duplicates."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def test_score_events_flags_the_port_scanner_via_the_rule(
     train_anomaly(spark, tmp_lakehouse, contamination=0.05)
 
     scored, result = score_silver_events(spark, tmp_lakehouse)
-    assert result.n_newly_scored == result.n_candidates
+    assert result.n_scored == len(_fixture_rows())
 
     rows = {r["event_id"]: r for r in scored.collect()}
     # distinct_dst_ports_touched_by_src_ip_in_window only crosses the
@@ -66,18 +66,14 @@ def test_score_events_flags_the_port_scanner_via_the_rule(
     assert last_scan_event["alert_source"] in ("rule", "both")
 
 
-def test_write_scored_events_skips_already_scored_rows(
+def test_write_scored_events_rerun_overwrites_instead_of_duplicating(
     spark: SparkSession, tmp_lakehouse: Settings
 ) -> None:
     write_silver_fixture(spark, tmp_lakehouse, *_fixture_rows())
     train_anomaly(spark, tmp_lakehouse, contamination=0.05)
 
-    first = write_scored_events(spark, tmp_lakehouse)
-    assert first.n_newly_scored > 0
-
+    write_scored_events(spark, tmp_lakehouse)
     second = write_scored_events(spark, tmp_lakehouse)
-    assert second.n_newly_scored == 0
-    assert second.n_already_scored == first.n_newly_scored
 
     ml_scores = spark.read.format("delta").load(gold_path("ml_scores", tmp_lakehouse))
-    assert ml_scores.count() == first.n_newly_scored
+    assert ml_scores.count() == second.n_scored == len(_fixture_rows())

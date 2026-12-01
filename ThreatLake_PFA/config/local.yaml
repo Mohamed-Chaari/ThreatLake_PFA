@@ -18,11 +18,7 @@ tables:
   gold:
     attacker_profiles: attacker_profiles
     attack_timeline: attack_timeline
-    # Not a full-recompute aggregate like the two tables above - an
-    # append-only log, one row per scored event. Lives under tables.gold
-    # because it's the same physical layer (analyst-facing Delta output),
-    # not because it follows gold's overwrite convention. See
-    # threatlake.ml.score_events.
+    # One row per scored event, rewritten every run (threatlake.ml.score_events).
     ml_scores: ml_scores
 
 spark:

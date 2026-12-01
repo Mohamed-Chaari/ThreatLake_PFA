@@ -34,7 +34,8 @@ ML       ml/features.py -> ml/train_anomaly.py -> ml/score_events.py
    |     Trailing-window features per source IP; an IsolationForest is
    |     trained on them and saved with joblib; every new event is scored
    |     by the model AND by ml/rules.py's port-scan rule. Results are
-   |     appended to ml_scores with alert_source = ml | rule | both.
+   |     written to ml_scores (overwritten each run) with
+   |     alert_source = ml | rule | both.
    v
 API      api/app.py
    |     GET /alerts            ml_scores joined with silver, flagged only
