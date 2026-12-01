@@ -66,8 +66,8 @@ def test_enrich_geo_joins_onto_a_dataframe(spark: SparkSession, enricher: GeoEnr
     enriched = enrich_geo(df, spark, enricher)
     rows = {r["src_ip"]: r for r in enriched.collect()}
 
-    assert rows["81.2.69.142"]["geo_country"] == "GB"
-    assert rows["81.2.69.142"]["geo_latitude"] == pytest.approx(51.5142)
-    assert rows["203.0.113.99"]["geo_country"] is None
+    assert rows["81.2.69.142"]["country"] == "GB"
+    assert rows["81.2.69.142"]["latitude"] == pytest.approx(51.5142)
+    assert rows["203.0.113.99"]["country"] is None
     # The join must not change row count or drop the unmatched IP.
     assert enriched.count() == 2  # noqa: PLR2004

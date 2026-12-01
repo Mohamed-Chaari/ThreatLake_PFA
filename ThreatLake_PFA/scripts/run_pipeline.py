@@ -85,19 +85,12 @@ def main() -> None:
 
     # --- Step 3: gold ---------------------------------------------------------
     _print_header("STEP 3 - GOLD (attacker_profiles, attack_timeline)")
-    with GeoEnricher(_GEOIP_CITY_DB, _GEOIP_ASN_DB) as geo_enricher:
-        profiles = write_attacker_profiles(spark, geo_enricher=geo_enricher)
-    total_profiles = profiles.count()
-    resolved = profiles.filter(F.col("geo.latitude").isNotNull()).count()
-    print(f"attacker_profiles: {total_profiles} rows (one per src_ip).")
-    print(
-        f"  geo: {resolved} of {total_profiles} src_ips resolved to a real lat/lon via "
-        "MaxMind GeoLite2 - the rest are private/reserved ranges or outside the free "
-        "tier's coverage, not an error (see ARCHITECTURE.md)."
-    )
+    with GeoEnricher(_GEOIP_CITY_DB, _GEOIP_ASN_DB) as geo:
+        profiles = write_attacker_profiles(spark, geo)
+    located = profiles.filter(F.col("latitude").isNotNull()).count()
+    print(f"attacker_profiles: {profiles.count()} IPs, {located} with a location.")
     profiles.orderBy(F.col("total_events").desc()).select(
-        "src_ip", "total_events", "distinct_services_hit", "geo.country", "geo.latitude",
-        "geo.longitude", "attack_categories",
+        "src_ip", "total_events", "distinct_services", "country", "latitude", "longitude"
     ).show(10, truncate=40)
 
     timeline = write_attack_timeline(spark)

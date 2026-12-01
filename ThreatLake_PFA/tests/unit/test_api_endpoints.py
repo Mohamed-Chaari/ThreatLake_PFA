@@ -1,16 +1,9 @@
-"""End-to-end tests for the API routes (alerts, attacker_profiles), each bound to an isolated tmp-lakehouse Settings/SparkSession
-via threatlake.api.app.create_app - see that module's docstring for why
-this is a factory rather than a single module-level app."""
-
-from __future__ import annotations
-
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+"""The 2 API endpoints, reading real Delta tables written by Spark."""
 
 import pytest
 from fastapi.testclient import TestClient
 
-from threatlake.api.app import create_app
+from threatlake.api.app import app
 from threatlake.common.paths import gold_path
 from threatlake.enrichment.geo import GeoEnricher
 from threatlake.ml.detect import ALERTS_SCHEMA
@@ -18,96 +11,63 @@ from threatlake.transform.gold.attacker_profiles import write_attacker_profiles
 from tests.conftest import GEOIP_ASN_TEST_DB, GEOIP_CITY_TEST_DB
 from tests.unit.silver_fixture_helpers import silver_row, write_silver_fixture
 
-if TYPE_CHECKING:
-    from pyspark.sql import SparkSession
-
-    from threatlake.common.config import Settings
-
-_EVENT_TIME = datetime(2026, 8, 2, 8, 0, tzinfo=UTC)
-_SCORED_AT = datetime(2026, 8, 2, 8, 1, tzinfo=UTC)
-
-
-def _write_alerts(spark: SparkSession, settings: Settings, *rows: dict[str, object]) -> None:
-    spark.createDataFrame(list(rows), schema=ALERTS_SCHEMA).write.format("delta").mode(
-        "overwrite"
-    ).save(gold_path("alerts", settings))
+ALERT_ROWS = [
+    {"src_ip": "9.9.9.9", "total_events": 28, "distinct_services": 3, "anomaly_score": -0.12, "alert_source": "both"},
+    {"src_ip": "8.8.8.8", "total_events": 610, "distinct_services": 1, "anomaly_score": -0.23, "alert_source": "ml"},
+]
 
 
 @pytest.fixture
-def seeded_app(spark: SparkSession, tmp_lakehouse: Settings, monkeypatch: pytest.MonkeyPatch):
+def client(tmp_lakehouse, monkeypatch):
+    """A test client whose gold tables live in the temp lakehouse."""
+    monkeypatch.setattr("threatlake.common.paths.get_settings", lambda: tmp_lakehouse)
+    return TestClient(app)
+
+
+def test_endpoints_are_empty_before_any_pipeline_run(client):
+    for url in ("/alerts", "/attacker_profiles"):
+        assert client.get(url).json() == {"total": 0, "limit": 100, "offset": 0, "items": []}
+
+
+def test_alerts_returns_the_alerts_table_most_unusual_first(client, spark, tmp_lakehouse):
+    spark.createDataFrame(ALERT_ROWS, schema=ALERTS_SCHEMA).write.format("delta").save(
+        gold_path("alerts", tmp_lakehouse)
+    )
+    body = client.get("/alerts").json()
+
+    assert body["total"] == 2
+    assert [item["src_ip"] for item in body["items"]] == ["8.8.8.8", "9.9.9.9"]
+    assert body["items"][1] == ALERT_ROWS[0]
+
+
+def test_alerts_pagination(client, spark, tmp_lakehouse):
+    spark.createDataFrame(ALERT_ROWS, schema=ALERTS_SCHEMA).write.format("delta").save(
+        gold_path("alerts", tmp_lakehouse)
+    )
+    body = client.get("/alerts", params={"limit": 1, "offset": 1}).json()
+    assert body["total"] == 2
+    assert [item["src_ip"] for item in body["items"]] == ["9.9.9.9"]
+
+
+def test_attacker_profiles_include_location_for_the_map(client, spark, tmp_lakehouse):
+    # 81.2.69.142 is London in MaxMind's official test database.
     write_silver_fixture(
         spark,
         tmp_lakehouse,
-        silver_row(
-            event_id="flagged-1", src_ip="9.9.9.9", dst_port=2222, severity=4,
-            attack_category="connection", event_time=_EVENT_TIME,
-        ),
-        silver_row(
-            event_id="normal-1", src_ip="1.1.1.1", dst_port=22, severity=1,
-            attack_category="connection", event_time=_EVENT_TIME,
-        ),
+        silver_row(event_id="1", src_ip="81.2.69.142"),
+        silver_row(event_id="2", src_ip="81.2.69.142", source_event_type="HTTP.RX"),
+        silver_row(event_id="3", src_ip="203.0.113.99"),
     )
-    write_attacker_profiles(spark, tmp_lakehouse)
-    _write_alerts(
-        spark,
-        tmp_lakehouse,
-        {"src_ip": "9.9.9.9", "total_events": 1, "distinct_services": 3, "anomaly_score": -0.2, "alert_source": "rule"},
-    )
+    with GeoEnricher(GEOIP_CITY_TEST_DB, GEOIP_ASN_TEST_DB) as geo:
+        write_attacker_profiles(spark, geo, tmp_lakehouse)
 
-    app = create_app(settings=tmp_lakehouse)
-    with TestClient(app) as client:
-        yield client
+    body = client.get("/attacker_profiles").json()
+    london, unknown = body["items"]  # busiest first
 
-
-def test_alerts_empty_before_any_pipeline_run(spark: SparkSession, tmp_lakehouse: Settings) -> None:
-    app = create_app(settings=tmp_lakehouse)
-    with TestClient(app) as client:
-        response = client.get("/alerts")
-    assert response.status_code == 200  # noqa: PLR2004
-    assert response.json() == {"total": 0, "limit": 50, "offset": 0, "items": []}
-
-
-def test_alerts_returns_the_alerts_table(seeded_app: TestClient) -> None:
-    body = seeded_app.get("/alerts").json()
-    assert body["total"] == 1
-    assert body["items"][0] == {
-        "src_ip": "9.9.9.9", "total_events": 1, "distinct_services": 3,
-        "anomaly_score": -0.2, "alert_source": "rule",
-    }
-
-
-def test_attacker_profiles_list(seeded_app: TestClient) -> None:
-    response = seeded_app.get("/attacker_profiles")
-    body = response.json()
-    assert body["total"] == 2  # noqa: PLR2004
-    ips = {item["src_ip"] for item in body["items"]}
-    assert ips == {"9.9.9.9", "1.1.1.1"}
-    # seeded_app's write_attacker_profiles call passes no GeoEnricher - the
-    # lat/lon fields must still be PRESENT (null, not missing) so the
-    # dashboard's Map tab never has to special-case an absent key.
-    assert all(item["latitude"] is None for item in body["items"])
-
-
-def test_attacker_profiles_expose_real_lat_lon_from_geo_enrichment(
-    spark: SparkSession, tmp_lakehouse: Settings
-) -> None:
-    """81.2.69.142 is a known-good MaxMind TEST-database entry (GB/London -
-    see tests/unit/test_enrichment_geo.py) - proves lat/lon actually flows
-    from threatlake.enrichment.geo through the gold table to the API
-    response, not just that the field exists.
-    """
-    write_silver_fixture(
-        spark,
-        tmp_lakehouse,
-        silver_row(event_id="e1", src_ip="81.2.69.142", event_time=_EVENT_TIME),
-    )
-    with GeoEnricher(GEOIP_CITY_TEST_DB, GEOIP_ASN_TEST_DB) as enricher:
-        write_attacker_profiles(spark, tmp_lakehouse, geo_enricher=enricher)
-
-    app = create_app(settings=tmp_lakehouse)
-    with TestClient(app) as client:
-        response = client.get("/attacker_profiles")
-
-    profile = response.json()["items"][0]
-    assert profile["latitude"] == pytest.approx(51.5142)
-    assert profile["longitude"] == pytest.approx(-0.0931)
+    assert london["src_ip"] == "81.2.69.142"
+    assert london["total_events"] == 2
+    assert london["distinct_services"] == 2
+    assert london["country"] == "GB"
+    assert london["latitude"] == pytest.approx(51.5142)
+    assert london["longitude"] == pytest.approx(-0.0931)
+    assert unknown["latitude"] is None  # unresolvable IPs still appear, without a location

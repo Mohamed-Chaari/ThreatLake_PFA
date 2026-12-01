@@ -1,55 +1,58 @@
-"""FastAPI app factory for ThreatLake PFA's small, read-only API.
+"""Read-only HTTP API over the gold Delta tables, for the dashboard.
 
-Every route reads directly from local Delta tables (silver, gold,
-ml_scores) through a single shared SparkSession, created once at app
-startup - see threatlake.api.deps for why routes receive Settings/
-SparkSession through a dependency rather than a module-level global.
-
-Run it: ``uvicorn threatlake.api.app:app``. The module-level ``app``
-below is bound to the process's default Settings (``get_settings()``);
-tests use ``create_app(settings=...)`` directly to bind an isolated
-instance instead.
+Tables are read with the `deltalake` package and pandas - no Spark, no JVM.
+Run: uvicorn threatlake.api.app:app --app-dir src --port 8000
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import json
+from pathlib import Path
 
-from fastapi import FastAPI
+import pandas as pd
+from deltalake import DeltaTable
+from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
 
-from threatlake.api.routers import alerts, attacker_profiles
-from threatlake.common.config import Settings, get_settings
-from threatlake.common.spark import get_spark
+from threatlake.common.paths import gold_path
 
-__all__ = ["app", "create_app"]
+app = FastAPI(title="ThreatLake PFA API")
 
-_ROUTER_MODULES = (alerts, attacker_profiles)
-
-
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build a FastAPI app bound to ``settings`` (or the process default).
-
-    A factory, not a single module-level app, so tests can bind a fresh
-    app instance to an isolated tmp-lakehouse Settings/SparkSession pair
-    per test without any state leaking between tests.
-    """
-    resolved_settings = settings or get_settings()
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.settings = resolved_settings
-        app.state.spark = get_spark(resolved_settings)
-        yield
-
-    api = FastAPI(
-        title="ThreatLake PFA - Command Center API",
-        description="Read-only API over ThreatLake PFA's local Delta lakehouse.",
-        lifespan=lifespan,
-    )
-    for router_module in _ROUTER_MODULES:
-        api.include_router(router_module.router)
-    return api
+# Lets the dashboard call the API from its own dev-server origin.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_methods=["GET"],
+)
 
 
-app = create_app()
+def read_gold_table(name: str) -> pd.DataFrame:
+    """A whole gold table, or an empty one if the pipeline hasn't run yet."""
+    path = gold_path(name)
+    if not Path(path).exists():
+        return pd.DataFrame()
+    return DeltaTable(path).to_pandas(engine="datafusion")
+
+
+def page(rows: pd.DataFrame, sort_by: str, ascending: bool, limit: int, offset: int) -> dict:
+    """Sort, cut one page, and return it with the total row count."""
+    if not rows.empty:
+        rows = rows.sort_values(sort_by, ascending=ascending)
+    items = rows.iloc[offset : offset + limit]
+    # to_json writes timestamps as ISO strings and NaN as null.
+    records = json.loads(items.to_json(orient="records", date_format="iso"))
+    return {"total": len(rows), "limit": limit, "offset": offset, "items": records}
+
+
+@app.get("/alerts")
+def list_alerts(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> dict:
+    """Flagged IPs, most unusual (lowest anomaly_score) first."""
+    return page(read_gold_table("alerts"), "anomaly_score", True, limit, offset)
+
+
+@app.get("/attacker_profiles")
+def list_attacker_profiles(
+    limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)
+) -> dict:
+    """Every attacker IP with its activity and location, busiest first."""
+    return page(read_gold_table("attacker_profiles"), "total_events", False, limit, offset)
