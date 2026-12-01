@@ -1,4 +1,4 @@
-"""attacker_profiles: hand-computed aggregation math and top-5 credential ranking.
+"""attacker_profiles: hand-computed aggregation math.
 
 Fixture for ip 1.1.1.1, hand-tallied below:
   1. 08:00 connection,        port 22
@@ -7,10 +7,9 @@ Fixture for ip 1.1.1.1, hand-tallied below:
   4. 08:15 credential_access, port 80, root/root123
   -> total_events=4, distinct_ports_hit={22,80}=2
      attack_categories = [connection, credential_access] (sorted, deduped)
-     top_credentials_tried = [{admin,admin123,count=2}, {root,root123,count=1}]
      first_seen=08:00, last_seen=08:15
 
-ip 2.2.2.2: one connection event, no credentials -> top_credentials_tried = [] (empty, not null).
+ip 2.2.2.2: one connection event.
 """
 
 from __future__ import annotations
@@ -74,11 +73,7 @@ def test_build_attacker_profiles_aggregation(spark: SparkSession) -> None:
     assert ip1["first_seen"] == datetime(2026, 8, 2, 8, 0)  # noqa: DTZ001
     assert ip1["last_seen"] == datetime(2026, 8, 2, 8, 15)  # noqa: DTZ001
 
-    top_creds = [(c["username"], c["password"], c["count"]) for c in ip1["top_credentials_tried"]]
-    assert top_creds == [("admin", "admin123", 2), ("root", "root123", 1)]
-
-    ip2 = profiles["2.2.2.2"]
-    assert ip2["top_credentials_tried"] == []
+    assert profiles["2.2.2.2"]["total_events"] == 1
 
     # No GeoEnricher supplied - geo must still be a PRESENT struct with
     # null fields (never a null struct), so `geo.latitude` is always safe

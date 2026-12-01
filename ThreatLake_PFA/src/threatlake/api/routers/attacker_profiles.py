@@ -34,7 +34,6 @@ _PROFILE_COLUMNS = (
     "total_events",
     "distinct_ports_hit",
     "distinct_honeypots_hit",
-    "top_credentials_tried",
     "attack_categories",
 )
 
