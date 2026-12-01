@@ -38,11 +38,8 @@ _ALERT_SILVER_COLUMNS = (
     "attack_category",
 )
 
-#: read_alerts()'s full output projection, matching
-#: threatlake.api.schemas.AlertItem field-for-field - shared by
-#: threatlake.api.routers.alerts and threatlake.api.routers.attacker_profiles
-#: (the /{ip} drill-down) so both select (and therefore serialize) an
-#: alert row identically.
+#: read_alerts()'s output columns, matching
+#: threatlake.api.schemas.AlertItem field-for-field.
 ALERT_COLUMNS = (
     "event_id",
     "scored_at",
