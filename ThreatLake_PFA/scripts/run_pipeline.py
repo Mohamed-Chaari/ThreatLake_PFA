@@ -124,7 +124,7 @@ def main() -> None:
     flagged = alerts.filter(F.col("is_anomaly")).join(
         silver_df.select("event_id", "src_ip", "dst_port", "attack_category"), on="event_id"
     )
-    print(f"{flagged.count()} events currently flagged across all runs:")
+    print(f"{flagged.count()} events flagged:")
     flagged.select("event_id", "src_ip", "dst_port", "alert_source", "anomaly_score").orderBy(
         F.col("anomaly_score").asc()
     ).show(20, truncate=20)

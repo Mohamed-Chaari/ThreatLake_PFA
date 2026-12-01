@@ -1,5 +1,5 @@
 """Score silver events with the trained IsolationForest model, combine that
-with the port-scan rule, and append the results to the ``ml_scores`` Delta
+with the port-scan rule, and write the results to the ``ml_scores`` Delta
 table.
 
 COMBINED ANOMALY DETECTION: an event is flagged (``is_anomaly=True``) if
@@ -10,13 +10,10 @@ one opaque score: ``alert_source`` records exactly which one(s) fired
 (``"rule"``, ``"ml"``, or ``"both"``), so a flagged event's cause is
 always attributable rather than hidden behind a single number.
 
-APPEND, NOT OVERWRITE: unlike ``attacker_profiles``/``attack_timeline``
-(threatlake.transform.gold), this table is not a full recompute - it is a
-growing log of scoring results, one row per scored event. Re-running
-against a silver batch that was already scored is a no-op, not a
-duplicate: this module reads back the event_ids already present in
-``ml_scores`` and excludes them before scoring, so re-running the
-pipeline produces no new rows rather than double-counting.
+FULL RECOMPUTE: every run scores ALL silver events and overwrites
+``ml_scores``, like the gold tables. At a few thousand events this takes
+seconds, and it means re-running can never create duplicate scores. (The
+model is retrained each run anyway, so old scores would be stale.)
 """
 
 from __future__ import annotations
@@ -47,7 +44,7 @@ if TYPE_CHECKING:
 
 __all__ = ["SCORES_SCHEMA", "ScoringResult", "score_silver_events", "write_scored_events"]
 
-#: One row per scored event, appended to the ``ml_scores`` gold table.
+#: One row per scored event in the ``ml_scores`` gold table.
 #: ``anomaly_score`` is IsolationForest's own decision_function output
 #: (lower = more anomalous); ``alert_source`` attributes ``is_anomaly`` to
 #: "rule", "ml", or "both" - see module docstring.
@@ -66,25 +63,11 @@ SCORES_SCHEMA = StructType(
 class ScoringResult:
     """Outcome of one scoring run."""
 
-    n_candidates: int
-    n_already_scored: int
-    n_newly_scored: int
+    n_scored: int
     n_flagged: int
 
     def summary(self) -> str:
-        return (
-            f"{self.n_candidates} events, {self.n_already_scored} already scored, "
-            f"{self.n_newly_scored} newly scored, {self.n_flagged} flagged"
-        )
-
-
-def _already_scored_event_ids(spark: SparkSession, settings: Settings) -> set[str]:
-    try:
-        existing = spark.read.format("delta").load(gold_path("ml_scores", settings))
-    except Exception:  # table not created yet is normal, not an error
-        return set()
-    rows = existing.select("event_id").distinct().collect()
-    return {row["event_id"] for row in rows}
+        return f"{self.n_scored} events scored, {self.n_flagged} flagged"
 
 
 def score_silver_events(
@@ -92,8 +75,8 @@ def score_silver_events(
     settings: Settings | None = None,
     window_seconds: int = 60,
 ) -> tuple[DataFrame, ScoringResult]:
-    """Score currently-unscored silver events with the trained IsolationForest
-    plus the port-scan rule.
+    """Score every silver event with the trained IsolationForest plus the
+    port-scan rule.
 
     Returns the scored rows (conforming to :data:`SCORES_SCHEMA`) and a
     summary. Does not write anything - see :func:`write_scored_events`.
@@ -112,17 +95,11 @@ def score_silver_events(
     feature_sdf = build_features(silver, window_seconds=window_seconds)
     validate_feature_frame(feature_sdf.columns, expected=ANOMALY_FEATURE_NAMES)
 
-    already_scored = _already_scored_event_ids(spark, settings)
-    feature_sdf = feature_sdf.filter(~feature_sdf.event_id.isin(already_scored))
-
     pdf = feature_sdf.toPandas()
-    n_candidates = len(pdf) + len(already_scored)
     scored_at = datetime.now(UTC)
 
     if pdf.empty:
-        empty = spark.createDataFrame([], schema=SCORES_SCHEMA)
-        result = ScoringResult(n_candidates, len(already_scored), 0, 0)
-        return empty, result
+        return spark.createDataFrame([], schema=SCORES_SCHEMA), ScoringResult(0, 0)
 
     features_only = pdf[list(ANOMALY_FEATURE_NAMES)]
     anomaly_score = model.decision_function(features_only)
@@ -149,12 +126,7 @@ def score_silver_events(
     )
     scored = spark.createDataFrame(scored_pdf, schema=SCORES_SCHEMA)
 
-    result = ScoringResult(
-        n_candidates=n_candidates,
-        n_already_scored=len(already_scored),
-        n_newly_scored=len(pdf),
-        n_flagged=int(is_anomaly.sum()),
-    )
+    result = ScoringResult(n_scored=len(pdf), n_flagged=int(is_anomaly.sum()))
     return scored, result
 
 
@@ -163,11 +135,10 @@ def write_scored_events(
     settings: Settings | None = None,
     window_seconds: int = 60,
 ) -> ScoringResult:
-    """Score unscored silver events and append the results to ``ml_scores``."""
+    """Score every silver event and overwrite ``ml_scores`` with the results."""
     settings = settings or get_settings()
     scored, result = score_silver_events(spark, settings, window_seconds)
-    if result.n_newly_scored:
-        scored.write.format("delta").mode("append").option("mergeSchema", "true").save(
-            gold_path("ml_scores", settings)
-        )
+    scored.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
+        gold_path("ml_scores", settings)
+    )
     return result
