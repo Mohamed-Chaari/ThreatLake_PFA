@@ -3,9 +3,8 @@
 The schema lives in ``config/schema/<source>.py`` rather than ``src/``
 because, like ``config/local.yaml``, it describes *this deployment's*
 known data shape and should be editable without a code change. It is
-discovered through the same config-directory mechanism as
-``threatlake.common.config``, then loaded as a plain Python module by
-file path.
+loaded from ``CONFIG_DIR`` (see ``threatlake.common.config``) as a plain
+Python module by file path.
 
 One source type (``honeydb``). Adding a second source later means one
 new schema file plus one entry in ``_MODULE_BY_SOURCE`` - no redesign.
@@ -17,7 +16,7 @@ import importlib.util
 from functools import cache
 from typing import TYPE_CHECKING
 
-from threatlake.common.config import config_dir
+from threatlake.common.config import CONFIG_DIR
 
 if TYPE_CHECKING:
     from pyspark.sql.types import StructType
@@ -42,7 +41,7 @@ def _load_schema(source_type: str) -> StructType:
             f"Unknown source type {source_type!r}. Expected one of: {', '.join(SOURCE_TYPES)}"
         ) from exc
 
-    path = config_dir() / "schema" / filename
+    path = CONFIG_DIR / "schema" / filename
     if not path.is_file():
         raise SchemaError(f"Schema file not found for {source_type!r}: {path}")
 
