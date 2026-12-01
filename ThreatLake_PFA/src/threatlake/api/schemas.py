@@ -27,18 +27,11 @@ __all__ = [
 # Alerts
 # ---------------------------------------------------------------------------
 class AlertItem(BaseModel):
-    event_id: str
-    scored_at: datetime
-    alert_source: str | None
-    anomaly_score: float | None
-    is_anomaly: bool
-    event_time: datetime | None
-    src_ip: str | None
-    dst_ip: str | None
-    dst_port: int | None
-    source_type: str | None
-    severity: int | None
-    attack_category: str | None
+    src_ip: str
+    total_events: int
+    distinct_services: int
+    anomaly_score: float
+    alert_source: str
 
 
 class AlertsResponse(BaseModel):
