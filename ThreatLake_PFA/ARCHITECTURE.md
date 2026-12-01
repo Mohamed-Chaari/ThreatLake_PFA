@@ -15,7 +15,7 @@ HoneyDB API
 data/landing/honeydb/*.ndjson          (one JSON event per line)
    |
 BRONZE   ingestion/bronze_writer.py + bronze_transform.py
-   |     Parse each line against config/schema/honeydb.py. Lines that are
+   |     Parse each line against ingestion/honeydb_schema.py. Lines that are
    |     not valid JSON go to a quarantine table; the rest are appended to
    |     bronze_honeydb, stamped with ingest time and a content hash.
    |     Ingested files are moved (never deleted) to _processed/<date>/.
