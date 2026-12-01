@@ -85,4 +85,3 @@ dashboard/src/  App.tsx, api.ts, AlertsView.tsx, AttackersView.tsx, MapView.tsx
 [ARCHITECTURE.md](ARCHITECTURE.md) explains each stage, the design choices
 and the limitations. Earlier, larger versions are kept under the git tags
 `v1-full` and `v2-before-final-simplification`.
-`docs/study/` was written for `v1-full` and describes code that is no longer here.

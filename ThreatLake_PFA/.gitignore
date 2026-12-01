@@ -42,3 +42,6 @@ logs/
 .DS_Store
 .vscode/
 .idea/
+
+# Personal study notes: kept locally, never pushed
+docs/study/
