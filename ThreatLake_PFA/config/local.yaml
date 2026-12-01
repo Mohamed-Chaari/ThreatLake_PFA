@@ -1,7 +1,7 @@
 # ThreatLake PFA - local-only configuration.
 #
 # The single source of configuration, loaded by threatlake.common.config.
-# One honeypot source (HoneyDB), two gold tables plus the ml_scores log.
+# One honeypot source (HoneyDB), three gold tables.
 env: local
 
 storage:
@@ -18,8 +18,7 @@ tables:
   gold:
     attacker_profiles: attacker_profiles
     attack_timeline: attack_timeline
-    # One row per scored event, rewritten every run (threatlake.ml.score_events).
-    ml_scores: ml_scores
+    alerts: alerts
 
 spark:
   app_name: threatlake-pfa-local
@@ -33,7 +32,5 @@ spark:
     spark.ui.showConsoleProgress: "false"
 
 ml:
-  # Where train_anomaly.py saves, and score_events.py loads, the fitted
-  # IsolationForest - see threatlake.ml.train_anomaly's own docstring for
-  # why this is a plain joblib file rather than an MLflow model registry.
+  # Where the trained IsolationForest is saved (joblib).
   model_path: ./data/models/isolation_forest.joblib

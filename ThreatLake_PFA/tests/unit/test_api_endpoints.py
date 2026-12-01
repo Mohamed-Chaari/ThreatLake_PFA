@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from threatlake.api.app import create_app
 from threatlake.common.paths import gold_path
 from threatlake.enrichment.geo import GeoEnricher
-from threatlake.ml.score_events import SCORES_SCHEMA
+from threatlake.ml.detect import ALERTS_SCHEMA
 from threatlake.transform.gold.attacker_profiles import write_attacker_profiles
 from tests.conftest import GEOIP_ASN_TEST_DB, GEOIP_CITY_TEST_DB
 from tests.unit.silver_fixture_helpers import silver_row, write_silver_fixture
@@ -27,10 +27,10 @@ _EVENT_TIME = datetime(2026, 8, 2, 8, 0, tzinfo=UTC)
 _SCORED_AT = datetime(2026, 8, 2, 8, 1, tzinfo=UTC)
 
 
-def _write_ml_scores(spark: SparkSession, settings: Settings, *rows: dict[str, object]) -> None:
-    spark.createDataFrame(list(rows), schema=SCORES_SCHEMA).write.format("delta").mode(
+def _write_alerts(spark: SparkSession, settings: Settings, *rows: dict[str, object]) -> None:
+    spark.createDataFrame(list(rows), schema=ALERTS_SCHEMA).write.format("delta").mode(
         "overwrite"
-    ).save(gold_path("ml_scores", settings))
+    ).save(gold_path("alerts", settings))
 
 
 @pytest.fixture
@@ -48,17 +48,10 @@ def seeded_app(spark: SparkSession, tmp_lakehouse: Settings, monkeypatch: pytest
         ),
     )
     write_attacker_profiles(spark, tmp_lakehouse)
-    _write_ml_scores(
+    _write_alerts(
         spark,
         tmp_lakehouse,
-        {
-            "event_id": "flagged-1", "scored_at": _SCORED_AT, "anomaly_score": -0.2,
-            "is_anomaly": True, "alert_source": "rule",
-        },
-        {
-            "event_id": "normal-1", "scored_at": _SCORED_AT, "anomaly_score": 0.1,
-            "is_anomaly": False, "alert_source": None,
-        },
+        {"src_ip": "9.9.9.9", "total_events": 1, "distinct_services": 3, "anomaly_score": -0.2, "alert_source": "rule"},
     )
 
     app = create_app(settings=tmp_lakehouse)
@@ -74,17 +67,13 @@ def test_alerts_empty_before_any_pipeline_run(spark: SparkSession, tmp_lakehouse
     assert response.json() == {"total": 0, "limit": 50, "offset": 0, "items": []}
 
 
-def test_alerts_only_returns_flagged_events(seeded_app: TestClient) -> None:
-    response = seeded_app.get("/alerts")
-    body = response.json()
+def test_alerts_returns_the_alerts_table(seeded_app: TestClient) -> None:
+    body = seeded_app.get("/alerts").json()
     assert body["total"] == 1
-    assert body["items"][0]["event_id"] == "flagged-1"
-    assert body["items"][0]["alert_source"] == "rule"
-
-
-def test_alerts_severity_filter(seeded_app: TestClient) -> None:
-    response = seeded_app.get("/alerts", params={"severity": 1})
-    assert response.json()["total"] == 0  # the only alert has severity=4
+    assert body["items"][0] == {
+        "src_ip": "9.9.9.9", "total_events": 1, "distinct_services": 3,
+        "anomaly_score": -0.2, "alert_source": "rule",
+    }
 
 
 def test_attacker_profiles_list(seeded_app: TestClient) -> None:

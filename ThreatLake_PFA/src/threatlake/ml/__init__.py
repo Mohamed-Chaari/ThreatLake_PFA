@@ -1,1 +1,1 @@
-"""ThreatLake PFA - detection layer: feature engineering, IsolationForest, and the service-scan rule."""
+"""Detectors: per-IP features, IsolationForest, the service-scan rule, and the alerts table."""

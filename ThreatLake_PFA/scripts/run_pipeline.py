@@ -32,8 +32,7 @@ from threatlake.common.paths import bronze_path, gold_path, silver_path  # noqa:
 from threatlake.common.spark import get_spark, stop_spark  # noqa: E402
 from threatlake.enrichment.geo import GeoEnricher  # noqa: E402
 from threatlake.ingestion.bronze_writer import write_bronze  # noqa: E402
-from threatlake.ml.score_events import write_scored_events  # noqa: E402
-from threatlake.ml.train_anomaly import train_anomaly  # noqa: E402
+from threatlake.ml.detect import run_detection  # noqa: E402
 from threatlake.transform.gold.attack_timeline import write_attack_timeline  # noqa: E402
 from threatlake.transform.gold.attacker_profiles import write_attacker_profiles  # noqa: E402
 from threatlake.transform.silver.honeydb import map_honeydb  # noqa: E402
@@ -107,24 +106,11 @@ def main() -> None:
         "hour", "attack_category", "dst_port", "event_count", "distinct_src_ip_count"
     ).show(10, truncate=20)
 
-    # --- Step 4: train the anomaly detector ------------------------------------
-    _print_header("STEP 4 - TRAIN (IsolationForest on silver's feature space)")
-    training_result = train_anomaly(spark)
-    print(training_result.summary())
-
-    # --- Step 5: score events (IsolationForest + the service-scan rule) --------------
-    _print_header("STEP 5 - SCORE (IsolationForest + threatlake.ml.rules.service_scan_rule)")
-    scoring_result = write_scored_events(spark)
-    print(scoring_result.summary())
-
-    alerts = spark.read.format("delta").load(gold_path("ml_scores"))
-    flagged = alerts.filter(F.col("is_anomaly")).join(
-        silver_df.select("event_id", "src_ip", "dst_port", "attack_category"), on="event_id"
-    )
-    print(f"{flagged.count()} events flagged:")
-    flagged.select("event_id", "src_ip", "dst_port", "alert_source", "anomaly_score").orderBy(
-        F.col("anomaly_score").asc()
-    ).show(20, truncate=20)
+    # --- Step 4: detect ---------------------------------------------------------
+    _print_header("STEP 4 - DETECT (per-IP features -> IsolationForest + service-scan rule)")
+    alerts = run_detection(spark)
+    print(f"alerts: {len(alerts)} flagged IPs, by source: {alerts['alert_source'].value_counts().to_dict()}")
+    print(alerts.to_string(index=False))
 
     stop_spark()
     print("\nPipeline run complete.")
