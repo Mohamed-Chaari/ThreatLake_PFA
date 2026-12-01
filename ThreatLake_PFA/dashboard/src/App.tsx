@@ -2,20 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AlertsView from "./AlertsView";
 import { type AlertItem, type AttackerProfile, fetchAlerts, fetchAttackerProfiles } from "./api";
 import AttackersView from "./AttackersView";
-import CopilotView from "./CopilotView";
 import MapView from "./MapView";
 import OverviewTab from "./OverviewTab";
 
-type Tab = "overview" | "alerts" | "attackers" | "map" | "copilot";
+type Tab = "overview" | "alerts" | "attackers" | "map";
 
 //: How often Overview refetches while it's the active tab AND the browser
 //: tab is visible - polling, never a push/streaming connection (this
 //: project is a batch pipeline by design, see ARCHITECTURE.md).
 const POLL_INTERVAL_SECONDS = 30;
 
-// The whole dashboard: a tab switcher over five views, all reading from
+// The whole dashboard: a tab switcher over four views, all reading from
 // data threatlake.api.app already returns - an overview, an alert list,
-// an attacker leaderboard, an attacker map, and the copilot chat panel.
+// an attacker leaderboard and an attacker map.
 // Nothing more: ThreatLake AI's real dashboard has a sidebar, 8 pages,
 // and live websockets - see ARCHITECTURE.md's "Future extensions"
 // section for why none of that is here.
@@ -110,7 +109,7 @@ export default function App() {
     <div className="app">
       <header className="page-header">
         <h1>ThreatLake PFA</h1>
-        <p className="subtitle">Batch pipeline dashboard — alerts, attackers, and the SQL copilot</p>
+        <p className="subtitle">Batch pipeline dashboard — alerts, attackers, and their locations</p>
       </header>
 
       <nav>
@@ -125,9 +124,6 @@ export default function App() {
         </button>
         <button className={tab === "map" ? "active" : ""} onClick={() => setTab("map")}>
           Map
-        </button>
-        <button className={tab === "copilot" ? "active" : ""} onClick={() => setTab("copilot")}>
-          Copilot
         </button>
       </nav>
 
@@ -149,7 +145,6 @@ export default function App() {
           <AttackersView profiles={attackerProfiles} error={attackerProfilesError} />
         )}
         {tab === "map" && <MapView profiles={attackerProfiles} error={attackerProfilesError} />}
-        {tab === "copilot" && <CopilotView />}
       </main>
     </div>
   );

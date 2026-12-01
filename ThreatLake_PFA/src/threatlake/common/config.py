@@ -97,23 +97,6 @@ class SparkSettings(BaseModel):
     log_level: Literal["ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"] = "WARN"
 
 
-class CopilotSettings(BaseModel):
-    """SOC Copilot's NL-to-SQL provider.
-
-    Deliberately NOT a place for the API key: it belongs in that provider's
-    own conventional env var (``GEMINI_API_KEY``), not a
-    THREATLAKE_-prefixed setting or a committed YAML file -
-    threatlake.copilot.text_to_sql reads it directly from the environment
-    at call time.
-    """
-
-    model_config = {"extra": "forbid"}
-
-    provider: Literal["gemini"] = "gemini"
-    model: str = "gemini-flash-latest"
-    max_output_tokens: int = Field(default=2048, ge=64)
-
-
 class MLSettings(BaseModel):
     """Where the trained anomaly detector lives on disk."""
 
@@ -200,7 +183,6 @@ class Settings(BaseSettings):
     storage: StorageSettings
     tables: TableSettings
     spark: SparkSettings = Field(default_factory=SparkSettings)
-    copilot: CopilotSettings = Field(default_factory=CopilotSettings)
     ml: MLSettings
 
     @classmethod

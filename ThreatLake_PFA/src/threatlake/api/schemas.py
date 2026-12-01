@@ -21,8 +21,6 @@ __all__ = [
     "AttackerDrilldown",
     "AttackerProfile",
     "AttackerProfilesResponse",
-    "CopilotQueryRequest",
-    "CopilotQueryResponse",
     "CredentialAttempt",
 ]
 
@@ -90,26 +88,3 @@ class AttackerProfilesResponse(BaseModel):
 class AttackerDrilldown(BaseModel):
     profile: AttackerProfile
     alerts: list[AlertItem]
-
-
-# ---------------------------------------------------------------------------
-# Copilot
-# ---------------------------------------------------------------------------
-class CopilotQueryRequest(BaseModel):
-    question: str
-
-
-class CopilotQueryResponse(BaseModel):
-    """Exactly one of two shapes, discriminated by ``rejected``: success ->
-    sql/rows/row_count populated, reason null; rejected/failed -> reason
-    populated (always specific - see
-    threatlake.copilot.guardrails.GuardrailRejectionError), rows/row_count
-    null. ``sql`` may still be present on a guardrail rejection (the query
-    that got rejected) but is null if generation itself never produced one.
-    """
-
-    rejected: bool
-    reason: str | None
-    sql: str | None
-    rows: list[dict[str, object]] | None
-    row_count: int | None

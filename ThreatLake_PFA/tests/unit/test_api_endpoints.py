@@ -1,5 +1,4 @@
-"""End-to-end tests for the 3 API route groups (alerts, attacker_profiles,
-copilot), each bound to an isolated tmp-lakehouse Settings/SparkSession
+"""End-to-end tests for the API routes (alerts, attacker_profiles), each bound to an isolated tmp-lakehouse Settings/SparkSession
 via threatlake.api.app.create_app - see that module's docstring for why
 this is a factory rather than a single module-level app."""
 
@@ -36,8 +35,6 @@ def _write_ml_scores(spark: SparkSession, settings: Settings, *rows: dict[str, o
 
 @pytest.fixture
 def seeded_app(spark: SparkSession, tmp_lakehouse: Settings, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-
     write_silver_fixture(
         spark,
         tmp_lakehouse,
@@ -138,11 +135,3 @@ def test_attacker_profile_drilldown_includes_its_alerts(seeded_app: TestClient) 
 def test_attacker_profile_drilldown_404_for_unknown_ip(seeded_app: TestClient) -> None:
     response = seeded_app.get("/attacker_profiles/8.8.8.8")
     assert response.status_code == 404  # noqa: PLR2004
-
-
-def test_copilot_query_rejected_when_no_api_key_configured(seeded_app: TestClient) -> None:
-    response = seeded_app.post("/copilot/query", json={"question": "how many attackers are there"})
-    body = response.json()
-    assert body["rejected"] is True
-    assert "GEMINI_API_KEY" in body["reason"]
-    assert body["rows"] is None

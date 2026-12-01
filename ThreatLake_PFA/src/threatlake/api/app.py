@@ -18,13 +18,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from threatlake.api.routers import alerts, attacker_profiles, copilot
+from threatlake.api.routers import alerts, attacker_profiles
 from threatlake.common.config import Settings, get_settings
 from threatlake.common.spark import get_spark
 
 __all__ = ["app", "create_app"]
 
-_ROUTER_MODULES = (alerts, attacker_profiles, copilot)
+_ROUTER_MODULES = (alerts, attacker_profiles)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

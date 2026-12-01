@@ -12,9 +12,8 @@ confirmed against a real authenticated call, not HoneyDB's own docs
 (their public API reference renders no static content a fetch can read).
 
 AUTH: a direct ``requests`` call with the ``X-HoneyDb-ApiId``/
-``X-HoneyDb-ApiKey`` headers, not the ``honeydb`` SDK package - the same
-"small, auditable HTTP call over a new dependency" choice
-``threatlake.copilot.text_to_sql`` already made for Gemini.
+``X-HoneyDb-ApiKey`` headers, not the ``honeydb`` SDK package - a small,
+auditable HTTP call instead of a new dependency.
 
 CREDENTIALS: read from ``HONEYDB_API_ID``/``HONEYDB_API_KEY`` in the
 repo's ``.env`` file (gitignored - see .gitignore), loaded by this
