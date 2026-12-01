@@ -50,17 +50,18 @@ fetch + pipeline + starting the API and dashboard.
 
 ## Measured on a real run
 
-Fresh lakehouse, one HoneyDB fetch for 2026-11-30 (default 3,000 events,
-which covers the first ~30 minutes of that day):
+One HoneyDB fetch for 2026-11-30 (6 slices spread over the day, 7 API
+requests, 6,000 events covering 19 of 24 UTC hours). The same file was
+then ingested a second time on purpose, to check de-duplication:
 
 | Stage | Rows |
 |---|---|
-| Bronze (`bronze_honeydb`) | 3,000 written, 0 quarantined |
-| Silver (`events`) | 3,000 |
-| Gold `attacker_profiles` | 147 attacker IPs, 147 of 147 geo-located |
-| Gold `attack_timeline` | 2 (one hour x two categories) |
-| IsolationForest | 51 of 3,000 events flagged (1.7%, contamination=0.02) |
-| `ml_scores` / `GET /alerts` | 3,000 scored, 51 alerts: 51 `ml`, 0 `rule`, 0 `both` |
+| Bronze (`bronze_honeydb`) | 12,000 (the same 6,000 events ingested twice), 0 quarantined |
+| Silver (`events`) | 6,000 (duplicates removed by event_id) |
+| Gold `attacker_profiles` | 332 attacker IPs, 331 geo-located; 331 hit 1 service, 1 hit 3 |
+| Gold `attack_timeline` | 38 (hour x category buckets) |
+| IsolationForest | 118 of 6,000 events flagged (2.0%, contamination=0.02) |
+| `ml_scores` / `GET /alerts` | 6,000 scored, 125 alerts: 97 `ml`, 7 `rule`, 21 `both` |
 
 ## Design choices
 
@@ -119,9 +120,14 @@ A whole-day sample (2026-11-30, 6,000 events, 332 IPs) gave:
 The one outlier, 66.240.246.222, hit SSH, PostgreSQL and HTTP within 4
 seconds. Normal traffic never went above 1, so the rule flags **more than
 1**. That is the smallest value normal traffic never reached. "More than
-2" would only describe this one IP's count of 3. IsolationForest flagged
-none of that IP's 28 events, so the rule catches something the model
-misses.
+2" would only describe this one IP's count of 3.
+
+**Rule vs. model on the same IP.** Before the services feature existed,
+IsolationForest flagged none of this IP's 28 events. With the feature as a
+model input, the model flags the 21 events where all three services are in
+the window. The rule flags all 28: 21 show up as `both`, and 7 (the
+earlier, two-service events) as `rule` only. The rule catches the scan
+earlier, and it can say exactly why.
 
 **What to expect.** The rule is rare by design: about one scanning IP per
 sampled day. It is a precise detector for one specific behaviour, not a

@@ -16,8 +16,9 @@ whole-day sample (2026-11-30, 6,000 events, 332 IPs). 5,972 events from
 331 IPs never had more than one service in their 60s window. One IP
 (66.240.246.222) hit SSH, PostgreSQL and HTTP within 4 seconds. "More
 than 1" is the smallest value normal traffic never reached; "more than 2"
-would just be tuned to that single IP's count of 3. IsolationForest
-flagged none of that IP's 28 events, so the rule adds real coverage.
+would just be tuned to that single IP's count of 3. On that run the rule
+flagged all 28 of the IP's events; IsolationForest flagged 21 of them (the
+ones with 3 services in the window), so 7 alerts came from the rule alone.
 
 WHY A RULE NEXT TO A MODEL: IsolationForest's ``contamination`` fixes how
 many events it flags per batch, and it can only say "unusual". The rule
