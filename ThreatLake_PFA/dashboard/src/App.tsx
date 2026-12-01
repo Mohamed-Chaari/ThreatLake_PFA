@@ -1,55 +1,70 @@
-import { useEffect, useState } from "react";
+// Page layout: header with 3 stat cards, then the Alerts / Attackers / Map tabs.
+// Both API calls happen once here; every tab reads the same data.
+import { type ReactNode, useEffect, useState } from "react";
 import AlertsView from "./AlertsView";
-import { type AlertItem, type AttackerProfile, fetchAlerts, fetchAttackerProfiles } from "./api";
+import { type Alert, type AttackerProfile, fetchAlerts, fetchAttackerProfiles } from "./api";
 import AttackersView from "./AttackersView";
 import MapView from "./MapView";
 
-type Tab = "alerts" | "attackers" | "map";
+const TABS = ["Alerts", "Attackers", "Map"] as const;
+type Tab = (typeof TABS)[number];
 
-// The whole dashboard: three tabs over the API's two endpoints.
-// Both endpoints are fetched once, here, and passed down - so switching
-// tabs never re-fetches, and Attackers and Map always show the same data.
-// The pipeline is batch, so there is nothing to poll: reload the page
-// after a new pipeline run.
+function StatCard({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="stat-card">
+      <span className="stat-label">{label}</span>
+      <div className="stat-value">{children}</div>
+    </div>
+  );
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>("alerts");
-  const [alerts, setAlerts] = useState<AlertItem[] | null>(null);
-  const [alertsError, setAlertsError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("Alerts");
+  const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [profiles, setProfiles] = useState<AttackerProfile[] | null>(null);
-  const [profilesError, setProfilesError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchAlerts()
-      .then((response) => setAlerts(response.items))
-      .catch((err: Error) => setAlertsError(err.message));
-    fetchAttackerProfiles()
-      .then((response) => setProfiles(response.items))
-      .catch((err: Error) => setProfilesError(err.message));
+    fetchAlerts().then(setAlerts).catch((e: Error) => setError(e.message));
+    fetchAttackerProfiles().then(setProfiles).catch((e: Error) => setError(e.message));
   }, []);
 
-  const tabButton = (id: Tab, label: string) => (
-    <button className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-      {label}
-    </button>
-  );
+  const countBySource = (source: Alert["alert_source"]) =>
+    alerts?.filter((a) => a.alert_source === source).length ?? "–";
 
   return (
     <div className="app">
-      <header className="page-header">
-        <h1>ThreatLake PFA</h1>
-        <p className="subtitle">Real HoneyDB attacks — detector alerts, attacker profiles, and where they come from</p>
+      <header className="header">
+        <div>
+          <h1>ThreatLake</h1>
+          <p className="subtitle">Real honeypot attacks from HoneyDB, scored by IsolationForest and a service-scan rule</p>
+        </div>
+        <div className="stats">
+          <StatCard label="Alerts">{alerts?.length ?? "–"}</StatCard>
+          <StatCard label="Attacker IPs">{profiles?.length ?? "–"}</StatCard>
+          <StatCard label="Alerts by source">
+            <span className="source-counts">
+              <span className="badge badge-rule">rule {countBySource("rule")}</span>
+              <span className="badge badge-ml">ml {countBySource("ml")}</span>
+              <span className="badge badge-both">both {countBySource("both")}</span>
+            </span>
+          </StatCard>
+        </div>
       </header>
 
-      <nav>
-        {tabButton("alerts", "Alerts")}
-        {tabButton("attackers", "Attackers")}
-        {tabButton("map", "Map")}
+      <nav className="tabs">
+        {TABS.map((name) => (
+          <button key={name} className={tab === name ? "tab active" : "tab"} onClick={() => setTab(name)}>
+            {name}
+          </button>
+        ))}
       </nav>
 
       <main>
-        {tab === "alerts" && <AlertsView alerts={alerts} error={alertsError} />}
-        {tab === "attackers" && <AttackersView profiles={profiles} error={profilesError} />}
-        {tab === "map" && <MapView profiles={profiles} error={profilesError} />}
+        {error && <p className="message error">Could not reach the API: {error}</p>}
+        {!error && tab === "Alerts" && <AlertsView alerts={alerts} />}
+        {!error && tab === "Attackers" && <AttackersView profiles={profiles} />}
+        {!error && tab === "Map" && <MapView profiles={profiles} />}
       </main>
     </div>
   );

@@ -1,55 +1,45 @@
+// Map tab: one marker per attacker IP that has a known location.
 import "leaflet/dist/leaflet.css";
 import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
 import type { AttackerProfile } from "./api";
 
-interface MapViewProps {
-  profiles: AttackerProfile[] | null;
-  error: string | null;
-}
+type Located = AttackerProfile & { latitude: number; longitude: number };
 
-// Marker size grows with activity, but with sqrt (not linear) so one very
-// noisy attacker doesn't cover every other dot on the map.
-function markerRadius(totalEvents: number): number {
-  return Math.min(6 + Math.sqrt(totalEvents) * 2, 24);
-}
+// Square root, so one very busy IP doesn't hide everything around it.
+const markerRadius = (events: number) => Math.min(4 + Math.sqrt(events), 22);
 
-// Every attacker whose IP resolved to a location (MaxMind GeoLite2, done
-// in the pipeline's gold step), drawn on an OpenStreetMap base layer.
-export default function MapView({ profiles, error }: MapViewProps) {
-  if (error) return <p className="error">Could not load attacker profiles: {error}</p>;
-  if (profiles === null) return <p className="hint">Loading map...</p>;
+export default function MapView({ profiles }: { profiles: AttackerProfile[] | null }) {
+  if (profiles === null) return <p className="message">Loading map…</p>;
 
-  // Private/reserved IPs and free-database gaps have no location - skip them.
-  const located = profiles.filter(
-    (p): p is AttackerProfile & { latitude: number; longitude: number } =>
-      p.latitude !== null && p.longitude !== null,
-  );
+  const located = profiles.filter((p): p is Located => p.latitude !== null && p.longitude !== null);
 
   return (
-    <div className="view-stack">
-      <p className="hint">
-        {located.length} of {profiles.length} attacker IPs resolved to a real location.
+    <section className="card">
+      <p className="card-note">
+        {located.length} of {profiles.length} attacker IPs located · marker size = number of events
       </p>
-      <MapContainer center={[20, 10]} zoom={2} className="map-container">
+      <MapContainer center={[25, 10]} zoom={2} minZoom={2} className="map" worldCopyJump>
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        {located.map((a) => (
+        {located.map((p) => (
           <CircleMarker
-            key={a.src_ip}
-            center={[a.latitude, a.longitude]}
-            radius={markerRadius(a.total_events)}
-            pathOptions={{ color: "var(--amber)", fillColor: "var(--amber)", fillOpacity: 0.5 }}
+            key={p.src_ip}
+            center={[p.latitude, p.longitude]}
+            radius={markerRadius(p.total_events)}
+            pathOptions={{ color: "#f5a524", weight: 1, fillColor: "#f5a524", fillOpacity: 0.45 }}
           >
             <Popup>
-              <strong>{a.src_ip}</strong>
-              <br />
-              {a.total_events} event{a.total_events === 1 ? "" : "s"}
+              <div className="popup">
+                <strong className="mono">{p.src_ip}</strong>
+                <span>{[p.city, p.country].filter(Boolean).join(", ") || "Unknown place"}</span>
+                <span className="mono">{p.total_events} events</span>
+              </div>
             </Popup>
           </CircleMarker>
         ))}
       </MapContainer>
-    </div>
+    </section>
   );
 }
