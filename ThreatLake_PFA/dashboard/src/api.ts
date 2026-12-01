@@ -1,4 +1,4 @@
-// Thin fetch wrappers over threatlake.api.app's 3 routes. Field names
+// Thin fetch wrappers over the API's 2 routes. Field names
 // below mirror threatlake.api.schemas.py exactly, so a change there is a
 // visible, one-place change here too rather than a silent mismatch.
 

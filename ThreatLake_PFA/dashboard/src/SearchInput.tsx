@@ -4,11 +4,8 @@ interface SearchInputProps {
   placeholder: string;
 }
 
-// The same small filter input, reused identically on the Alerts and
-// Attackers tabs: client-side IP-substring filtering over whatever rows
-// are already loaded in that tab - no API call, instant. Each tab keeps
-// its own text state (they're filtering different row sets), this is
-// just the shared UI/behavior.
+// The IP filter box shared by the Alerts and Attackers tabs. Filtering
+// happens in the browser over rows already loaded - no API call.
 export default function SearchInput({ value, onChange, placeholder }: SearchInputProps) {
   return (
     <div className="search-input-wrap">
