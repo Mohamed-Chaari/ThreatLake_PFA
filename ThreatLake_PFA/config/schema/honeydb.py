@@ -13,8 +13,11 @@ Sourced directly from a real, authenticated response captured against
 renders no static content to read), so every field below was seen in
 real payloads, not guessed from a spec:
 
-CONFIRMED (every field observed on every event, across SSH/Telnet/FTP/
-HTTP/RDP/SIP/SNMP/Modbus/MSSQL/PostgreSQL/Redis/LDAP/TFTP services):
+CONFIRMED (every field observed on every event, across every ``service``
+value seen so far - not a fixed list: two separate real 3,000-event
+pulls already showed 13 and 15 distinct services respectively, so this
+is whatever HoneyDB's community sensors are actually emulating, not an
+enumerable set this schema declares upfront):
   date_time   "YYYY-MM-DD HH:MM:SS.mmm" (millisecond precision, no
               explicit UTC marker - see transform/silver/honeydb.py for
               why it is nonetheless treated as UTC).
