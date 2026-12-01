@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 from threatlake.common.paths import bronze_path, landing_path, quarantine_path
 from threatlake.ingestion.bronze_writer import write_bronze
+from threatlake.transform.silver.honeydb import map_honeydb
+from tests.conftest import FIXTURES_LANDING
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -52,3 +54,24 @@ def test_write_bronze_is_a_noop_on_an_empty_landing_directory(
     result = write_bronze("honeydb", spark, bronze_settings)  # second run: nothing left to read
     assert result.written == 0
     assert result.quarantined == 0
+
+
+def test_ingesting_the_same_day_twice_gives_the_same_silver_count(
+    spark: SparkSession, bronze_settings: Settings
+) -> None:
+    """Re-fetching a day lands the same events again: bronze keeps both
+    copies, but silver must not double-count them."""
+    import shutil
+    from pathlib import Path
+
+    write_bronze("honeydb", spark, bronze_settings)
+    once = map_honeydb(spark.read.format("delta").load(bronze_path("honeydb", bronze_settings))).count()
+
+    # Land the exact same file again, as a second fetch of the same day would.
+    landing_dir = Path(landing_path("honeydb", bronze_settings))
+    shutil.copy(FIXTURES_LANDING / "honeydb" / "sample.ndjson", landing_dir / "sample_again.ndjson")
+    write_bronze("honeydb", spark, bronze_settings)
+
+    bronze = spark.read.format("delta").load(bronze_path("honeydb", bronze_settings))
+    assert bronze.count() == 16  # noqa: PLR2004 - both copies of the 8 valid lines
+    assert map_honeydb(bronze).count() == once == 8  # noqa: PLR2004
