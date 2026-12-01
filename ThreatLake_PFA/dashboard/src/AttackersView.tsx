@@ -1,24 +1,20 @@
+// Attackers tab: every attacking IP, sortable by any column, filterable by IP.
 import { useState } from "react";
 import type { AttackerProfile } from "./api";
-import SearchInput from "./SearchInput";
 
-interface AttackersViewProps {
-  profiles: AttackerProfile[] | null;
-  error: string | null;
-}
+type SortKey = "src_ip" | "country" | "total_events" | "distinct_services" | "first_seen" | "last_seen";
 
-type SortKey = "src_ip" | "total_events" | "distinct_services_hit" | "first_seen" | "last_seen";
-
-const COLUMNS: { key: SortKey; label: string }[] = [
-  { key: "src_ip", label: "Src IP" },
-  { key: "total_events", label: "Total events" },
-  { key: "distinct_services_hit", label: "Services" },
+const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
+  { key: "src_ip", label: "Source IP" },
+  { key: "country", label: "Country" },
+  { key: "total_events", label: "Events", numeric: true },
+  { key: "distinct_services", label: "Services", numeric: true },
   { key: "first_seen", label: "First seen" },
   { key: "last_seen", label: "Last seen" },
 ];
 
-// "13.0.0.1" < "2.0.0.1" as plain strings, so IPs are compared octet by octet.
-function compareIp(a: string, b: string): number {
+// "10.0.0.2" must sort before "10.0.0.10", so IPs are compared number by number.
+function compareIps(a: string, b: string): number {
   const x = a.split(".").map(Number);
   const y = b.split(".").map(Number);
   for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i];
@@ -26,80 +22,74 @@ function compareIp(a: string, b: string): number {
 }
 
 function compare(a: AttackerProfile, b: AttackerProfile, key: SortKey): number {
-  if (key === "src_ip") return compareIp(a.src_ip, b.src_ip);
-  if (key === "total_events" || key === "distinct_services_hit") return a[key] - b[key];
-  return (a[key] ?? "").localeCompare(b[key] ?? ""); // ISO dates sort as strings
+  if (key === "src_ip") return compareIps(a.src_ip, b.src_ip);
+  if (key === "total_events" || key === "distinct_services") return a[key] - b[key];
+  return (a[key] ?? "").localeCompare(b[key] ?? ""); // ISO dates sort correctly as text
 }
 
-// One row per attacking IP (GET /attacker_profiles), sortable by any
-// column and filterable by IP - both done in the browser, no extra requests.
-export default function AttackersView({ profiles, error }: AttackersViewProps) {
+// "2026-11-30T20:29:25.503Z" -> "2026-11-30 20:29" (UTC)
+const formatTime = (iso: string) => iso.slice(0, 16).replace("T", " ");
+
+export default function AttackersView({ profiles }: { profiles: AttackerProfile[] | null }) {
   const [sortKey, setSortKey] = useState<SortKey>("total_events");
   const [ascending, setAscending] = useState(false);
   const [search, setSearch] = useState("");
 
-  if (error) return <p className="error">Could not load attacker profiles: {error}</p>;
-  if (profiles === null) return <p className="hint">Loading attacker profiles...</p>;
-  if (profiles.length === 0) return <p className="hint">No attackers yet - run the pipeline first.</p>;
+  if (profiles === null) return <p className="message">Loading attackers…</p>;
 
-  const needle = search.trim();
   const shown = profiles
-    .filter((p) => p.src_ip.includes(needle))
+    .filter((p) => p.src_ip.includes(search.trim()))
     .sort((a, b) => compare(a, b, sortKey) * (ascending ? 1 : -1));
 
-  // Clicking the active column flips direction; clicking another selects it.
   function sortBy(key: SortKey) {
-    if (key === sortKey) setAscending(!ascending);
-    else {
+    if (key === sortKey) {
+      setAscending(!ascending);
+    } else {
       setSortKey(key);
-      setAscending(key !== "total_events" && key !== "distinct_services_hit");
+      setAscending(key !== "total_events" && key !== "distinct_services"); // counts: biggest first
     }
   }
 
   return (
-    <div className="view-stack">
-      <SearchInput value={search} onChange={setSearch} placeholder="Filter by src IP..." />
-      <div className="card">
-        {shown.length === 0 ? (
-          <p className="hint panel-section">No attackers match "{search}".</p>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                {COLUMNS.map((col) => (
-                  <th key={col.key}>
-                    <button
-                      type="button"
-                      className={`sort-header ${sortKey === col.key ? "sort-header-active" : ""}`}
-                      onClick={() => sortBy(col.key)}
-                    >
-                      {col.label}
-                      {sortKey === col.key && (ascending ? " ↑" : " ↓")}
-                    </button>
-                  </th>
-                ))}
-                <th>Location</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((p) => (
-                <tr key={p.src_ip}>
-                  <td className="mono">{p.src_ip}</td>
-                  <td className="mono">{p.total_events}</td>
-                  <td className="mono">{p.distinct_services_hit}</td>
-                  <td className="mono">{p.first_seen ?? "-"}</td>
-                  <td className="mono">{p.last_seen ?? "-"}</td>
-                  <td className="mono">
-                    {p.latitude !== null && p.longitude !== null
-                      ? `${p.latitude.toFixed(2)}, ${p.longitude.toFixed(2)}`
-                      : "-"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+    <section className="card">
+      <div className="card-toolbar">
+        <input
+          className="search"
+          type="search"
+          placeholder="Search IP…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <span className="card-note">
+          {shown.length} of {profiles.length} IPs · times in UTC
+        </span>
       </div>
-    </div>
+      <table>
+        <thead>
+          <tr>
+            {COLUMNS.map((col) => (
+              <th key={col.key} className={col.numeric ? "num" : ""}>
+                <button className={sortKey === col.key ? "sort active" : "sort"} onClick={() => sortBy(col.key)}>
+                  {col.label}
+                  {sortKey === col.key && (ascending ? " ↑" : " ↓")}
+                </button>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((p) => (
+            <tr key={p.src_ip}>
+              <td className="mono">{p.src_ip}</td>
+              <td>{p.country ?? "–"}</td>
+              <td className="mono num">{p.total_events}</td>
+              <td className="mono num">{p.distinct_services}</td>
+              <td className="mono">{formatTime(p.first_seen)}</td>
+              <td className="mono">{formatTime(p.last_seen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
