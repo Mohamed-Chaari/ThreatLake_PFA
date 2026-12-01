@@ -117,21 +117,8 @@ def test_attacker_profiles_expose_real_lat_lon_from_geo_enrichment(
 
     app = create_app(settings=tmp_lakehouse)
     with TestClient(app) as client:
-        response = client.get("/attacker_profiles/81.2.69.142")
+        response = client.get("/attacker_profiles")
 
-    profile = response.json()["profile"]
+    profile = response.json()["items"][0]
     assert profile["latitude"] == pytest.approx(51.5142)
     assert profile["longitude"] == pytest.approx(-0.0931)
-
-
-def test_attacker_profile_drilldown_includes_its_alerts(seeded_app: TestClient) -> None:
-    response = seeded_app.get("/attacker_profiles/9.9.9.9")
-    body = response.json()
-    assert body["profile"]["src_ip"] == "9.9.9.9"
-    assert len(body["alerts"]) == 1
-    assert body["alerts"][0]["event_id"] == "flagged-1"
-
-
-def test_attacker_profile_drilldown_404_for_unknown_ip(seeded_app: TestClient) -> None:
-    response = seeded_app.get("/attacker_profiles/8.8.8.8")
-    assert response.status_code == 404  # noqa: PLR2004

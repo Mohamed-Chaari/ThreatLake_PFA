@@ -18,7 +18,6 @@ from pydantic import BaseModel
 __all__ = [
     "AlertItem",
     "AlertsResponse",
-    "AttackerDrilldown",
     "AttackerProfile",
     "AttackerProfilesResponse",
     "CredentialAttempt",
@@ -83,8 +82,3 @@ class AttackerProfilesResponse(BaseModel):
     limit: int
     offset: int
     items: list[AttackerProfile]
-
-
-class AttackerDrilldown(BaseModel):
-    profile: AttackerProfile
-    alerts: list[AlertItem]

@@ -1,27 +1,19 @@
-"""GET /attacker_profiles (paginated) and GET /attacker_profiles/{ip} (drill-down).
+"""GET /attacker_profiles (paginated), busiest attackers first.
 
-Both read threatlake.transform.gold.attacker_profiles - a batch table
-built by run_pipeline.py, so results are as fresh as the last pipeline
-run. The /{ip} drill-down additionally pulls this IP's alerts
-(threatlake.api._tables.read_alerts) so an analyst gets the profile and
-its flagged activity in one call instead of two.
+Reads the gold attacker_profiles table built by run_pipeline.py, so
+results are as fresh as the last pipeline run.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pyspark.sql import functions as F
 
-from threatlake.api._tables import ALERT_COLUMNS, read_alerts, read_gold_table
+from threatlake.api._tables import read_gold_table
 from threatlake.api.deps import get_settings_dep, get_spark_dep
-from threatlake.api.schemas import (
-    AlertItem,
-    AttackerDrilldown,
-    AttackerProfile,
-    AttackerProfilesResponse,
-)
+from threatlake.api.schemas import AttackerProfile, AttackerProfilesResponse
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, Row, SparkSession
@@ -81,32 +73,3 @@ def list_attacker_profiles(
     return AttackerProfilesResponse(
         total=total, limit=limit, offset=offset, items=[_profile_from_row(r) for r in page]
     )
-
-
-@router.get("/attacker_profiles/{ip}", response_model=AttackerDrilldown)
-def get_attacker_profile(
-    ip: str,
-    spark: SparkSession = Depends(get_spark_dep),
-    settings: Settings = Depends(get_settings_dep),
-) -> AttackerDrilldown:
-    profiles = read_gold_table(spark, "attacker_profiles", settings)
-    if profiles is None:
-        raise HTTPException(status_code=404, detail=f"No attacker profile data for {ip!r} yet.")
-
-    match = _select_profile_columns(profiles).filter(F.col("src_ip") == ip).collect()
-    if not match:
-        raise HTTPException(status_code=404, detail=f"No attacker profile for {ip!r}.")
-    profile = _profile_from_row(match[0])
-
-    alerts_df = read_alerts(spark, settings)
-    alerts: list[AlertItem] = []
-    if alerts_df is not None:
-        rows = (
-            alerts_df.filter(F.col("src_ip") == ip)
-            .select(*ALERT_COLUMNS)
-            .orderBy(F.col("scored_at").desc())
-            .collect()
-        )
-        alerts = [AlertItem(**{c: row[c] for c in ALERT_COLUMNS}) for row in rows]
-
-    return AttackerDrilldown(profile=profile, alerts=alerts)
