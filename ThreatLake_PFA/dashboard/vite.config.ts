@@ -1,10 +1,8 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// Proxies /alerts and /attacker_profiles to the FastAPI server
-// (threatlake.api.app, run separately with uvicorn on port 8000) so the
-// dashboard's own fetch calls can use plain relative paths - no CORS
-// configuration needed on either side during local development.
+// The dev server forwards API calls to FastAPI on port 8000,
+// so the dashboard can use relative URLs like /alerts.
 export default defineConfig({
   plugins: [react()],
   server: {

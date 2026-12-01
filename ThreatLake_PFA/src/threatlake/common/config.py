@@ -49,7 +49,6 @@ class MLSettings(_Section):
 
 
 class Settings(_Section):
-    env: str = "local"
     storage: StorageSettings
     tables: TableSettings
     spark: SparkSettings = SparkSettings()

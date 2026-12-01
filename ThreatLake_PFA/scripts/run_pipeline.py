@@ -1,112 +1,51 @@
 #!/usr/bin/env python3
-"""Run the whole ThreatLake PFA pipeline end to end, once:
+"""Run the whole pipeline once and print real row counts at every stage:
+landing files -> bronze -> silver -> gold -> detectors (gold `alerts`).
 
-    bronze -> silver -> gold -> train the anomaly detector -> score events
-
-Usage (from the repo root, with the project installed - see README.md):
-
-    python scripts/run_pipeline.py
-
-Prints real row counts and samples at every stage, so a run of this
-script is itself a demonstration that data actually flows through the
-whole system, not just that each module imports cleanly.
-
-SILVER IS A FULL RECOMPUTE, NOT AN INCREMENTAL APPEND: every run reads
-the WHOLE bronze table and OVERWRITES silver, like the gold tables, so
-re-running this script never stacks a second copy of silver. Duplicates
-that are already IN bronze (the same day fetched twice, or a file
-re-ingested - see threatlake.ingestion.bronze_writer) are removed by
-map_honeydb, which keeps one row per event_id.
+Usage (after scripts/fetch_honeydb.py): python scripts/run_pipeline.py
 """
-
-from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pyspark.sql import functions as F  # noqa: E402
-
-from threatlake.common.paths import bronze_path, gold_path, silver_path  # noqa: E402
+from threatlake.common.paths import bronze_path  # noqa: E402
 from threatlake.common.spark import get_spark, stop_spark  # noqa: E402
 from threatlake.enrichment.geo import GeoEnricher  # noqa: E402
-from threatlake.ingestion.bronze_writer import write_bronze  # noqa: E402
+from threatlake.ingestion.bronze import write_bronze  # noqa: E402
 from threatlake.ml.detect import run_detection  # noqa: E402
 from threatlake.transform.gold.attack_timeline import write_attack_timeline  # noqa: E402
 from threatlake.transform.gold.attacker_profiles import write_attacker_profiles  # noqa: E402
-from threatlake.transform.silver.honeydb import map_honeydb  # noqa: E402
+from threatlake.transform.silver.honeydb import write_silver  # noqa: E402
 
-# Real GeoLite2 production databases, manually downloaded from MaxMind
-# (free account + email verification required - see
-# https://www.maxmind.com/en/geolite2/signup - not something this script
-# or an agent can do on its own) and placed at data/geoip/. Not gitignored
-# by accident - see .gitignore's own data/ entry - these are re-downloaded
-# once per machine, not shipped with the repo.
-_GEOIP_CITY_DB = Path(__file__).resolve().parent.parent / "data" / "geoip" / "GeoLite2-City.mmdb"
-_GEOIP_ASN_DB = Path(__file__).resolve().parent.parent / "data" / "geoip" / "GeoLite2-ASN.mmdb"
-
-
-def _print_header(title: str) -> None:
-    print(f"\n{'=' * 72}\n{title}\n{'=' * 72}")
+# GeoLite2 files, downloaded once from a free MaxMind account (see README).
+GEOIP_DIR = REPO_ROOT / "data" / "geoip"
 
 
 def main() -> None:
     spark = get_spark()
 
-    # --- Step 1: bronze ---------------------------------------------------
-    _print_header("STEP 1 - BRONZE (landing zone -> parsed, stamped rows)")
-    bronze_result = write_bronze("honeydb", spark)
-    print(bronze_result)
-    if bronze_result.written == 0 and bronze_result.quarantined == 0:
-        print(
-            "Nothing new in the landing zone. Run "
-            "scripts/fetch_honeydb.py first, or check "
-            "config/local.yaml's storage.landing path."
-        )
+    result = write_bronze(spark)
+    bronze_rows = spark.read.format("delta").load(bronze_path("honeydb")).count()
+    print(f"bronze:  {result.written} new rows, {result.quarantined} quarantined, {bronze_rows} in total")
 
-    bronze_df = spark.read.format("delta").load(bronze_path("honeydb"))
-    print(f"bronze_honeydb now has {bronze_df.count()} rows total.")
-    bronze_df.select(
-        "ingest_date", "source_type", "_record_hash", "honeydb.service", "honeydb.event"
-    ).show(5, truncate=40)
+    silver = write_silver(spark)
+    print(f"silver:  {silver.count()} distinct events")
 
-    # --- Step 2: silver -----------------------------------------------------
-    _print_header("STEP 2 - SILVER (bronze -> the unified event shape)")
-    silver_df = map_honeydb(bronze_df)
-    silver_df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
-        silver_path("events")
-    )
-    silver_count = silver_df.count()
-    print(f"{silver_count} silver rows written.")
-    silver_df.select(
-        "event_id", "event_time", "src_ip", "dst_port", "attack_category", "severity"
-    ).show(10, truncate=20)
-
-    # --- Step 3: gold ---------------------------------------------------------
-    _print_header("STEP 3 - GOLD (attacker_profiles, attack_timeline)")
-    with GeoEnricher(_GEOIP_CITY_DB, _GEOIP_ASN_DB) as geo:
+    with GeoEnricher(GEOIP_DIR / "GeoLite2-City.mmdb", GEOIP_DIR / "GeoLite2-ASN.mmdb") as geo:
         profiles = write_attacker_profiles(spark, geo)
-    located = profiles.filter(F.col("latitude").isNotNull()).count()
-    print(f"attacker_profiles: {profiles.count()} IPs, {located} with a location.")
-    profiles.orderBy(F.col("total_events").desc()).select(
-        "src_ip", "total_events", "distinct_services", "country", "latitude", "longitude"
-    ).show(10, truncate=40)
+    located = profiles.filter("latitude IS NOT NULL").count()
+    print(f"gold:    attacker_profiles = {profiles.count()} IPs ({located} with a location)")
+    print(f"         attack_timeline   = {write_attack_timeline(spark).count()} (hour, category) rows")
 
-    timeline = write_attack_timeline(spark)
-    print(f"attack_timeline: {timeline.count()} rows (one per hour/category/port bucket).")
-    timeline.orderBy(F.col("hour").asc()).select(
-        "hour", "attack_category", "dst_port", "event_count", "distinct_src_ip_count"
-    ).show(10, truncate=20)
-
-    # --- Step 4: detect ---------------------------------------------------------
-    _print_header("STEP 4 - DETECT (per-IP features -> IsolationForest + service-scan rule)")
     alerts = run_detection(spark)
-    print(f"alerts: {len(alerts)} flagged IPs, by source: {alerts['alert_source'].value_counts().to_dict()}")
+    by_source = alerts["alert_source"].value_counts().to_dict()
+    print(f"alerts:  {len(alerts)} flagged IPs {by_source}")
     print(alerts.to_string(index=False))
 
     stop_spark()
-    print("\nPipeline run complete.")
 
 
 if __name__ == "__main__":

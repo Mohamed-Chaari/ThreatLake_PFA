@@ -1,16 +1,12 @@
-# ThreatLake PFA - local-only configuration.
-#
-# The single source of configuration, loaded by threatlake.common.config.
-# One honeypot source (HoneyDB), three gold tables.
-env: local
+# All project settings, loaded by src/threatlake/common/config.py.
+# Relative paths are relative to the repo root (run commands from there).
 
 storage:
-  root: ./data/lakehouse
-  quarantine: ./data/quarantine
-  landing: ./data/landing
+  root: ./data/lakehouse        # bronze/, silver/, gold/ Delta tables
+  quarantine: ./data/quarantine # lines that were not valid JSON
+  landing: ./data/landing       # raw files from scripts/fetch_honeydb.py
 
 tables:
-  # No metastore locally - tables are path-based under storage.root.
   bronze:
     honeydb: bronze_honeydb
   silver:
@@ -21,16 +17,13 @@ tables:
     alerts: alerts
 
 spark:
-  app_name: threatlake-pfa-local
+  app_name: threatlake-pfa
   master: local[2]
   shuffle_partitions: 8
   log_level: WARN
   conf:
-    spark.databricks.delta.retentionDurationCheck.enabled: "false"
-    spark.sql.adaptive.enabled: "true"
     spark.driver.memory: 2g
     spark.ui.showConsoleProgress: "false"
 
 ml:
-  # Where the trained IsolationForest is saved (joblib).
   model_path: ./data/models/isolation_forest.joblib

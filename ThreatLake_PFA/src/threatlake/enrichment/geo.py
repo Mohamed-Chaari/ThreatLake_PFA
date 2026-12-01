@@ -1,146 +1,85 @@
-"""Offline GeoIP enrichment via local MaxMind GeoLite2 ``.mmdb`` databases.
+"""Offline GeoIP lookups with MaxMind's free GeoLite2 files (no network call).
 
-Fully offline by design: this module never makes a network call. It reads
-locally downloaded ``.mmdb`` files (City and ASN) through the official
-``geoip2`` client library. Obtaining those files - which requires a free
-MaxMind account - is a one-time operational step outside this codebase; see
-https://www.maxmind.com/en/accounts/current/geoip/downloads.
-
-A missing or corrupt database file is treated as a *configuration* problem
-and raises at :class:`GeoEnricher` construction time: unlike
-``reputation.py``'s external API, there is no legitimate "temporarily
-unavailable" state for a local file that is supposed to be there. An IP
-simply absent from the database (private/reserved ranges, or one MaxMind
-hasn't mapped) is normal and yields nulls, not an error.
-
-Lookups happen driver-side (collect distinct IPs, look each up locally, join
-back), the same pattern ``reputation.py`` uses for the external API. It isn't
-required here - GeoIP lookups have no rate limit - but keeping both
-enrichers' Spark integration uniform avoids a second, different story for
-"how does a local .mmdb file get distributed to every executor" on a
-multi-node cluster.
+An IP that isn't in the database (e.g. a private range) gets null location
+fields; that is normal, not an error.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import geoip2.database
 import geoip2.errors
-from pyspark.sql import functions as F
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
 
-if TYPE_CHECKING:
-    from pyspark.sql import DataFrame, SparkSession
-
-__all__ = ["GeoEnricher", "GeoInfo", "enrich_geo"]
-
-_RESULT_SCHEMA = StructType(
+_LOOKUP_SCHEMA = StructType(
     [
-        StructField("_geo_ip", StringType(), True),
-        StructField("country", StringType(), True),
-        StructField("city", StringType(), True),
-        StructField("latitude", DoubleType(), True),
-        StructField("longitude", DoubleType(), True),
-        StructField("asn", IntegerType(), True),
-        StructField("asn_org", StringType(), True),
+        StructField("src_ip", StringType()),
+        StructField("country", StringType()),
+        StructField("city", StringType()),
+        StructField("latitude", DoubleType()),
+        StructField("longitude", DoubleType()),
+        StructField("asn", IntegerType()),
+        StructField("asn_org", StringType()),
     ]
 )
 
 
 @dataclass(frozen=True)
 class GeoInfo:
-    """Result of one IP lookup. All fields are null when the IP isn't found.
-
-    ``latitude``/``longitude`` come from MaxMind's own City lookup (the same
-    call that resolves ``country``/``city``) - not a second lookup, just a
-    field on the result this module wasn't reading before.
-    """
-
-    country: str | None
-    city: str | None
-    latitude: float | None
-    longitude: float | None
-    asn: int | None
-    asn_org: str | None
-
-
-_NOT_FOUND = GeoInfo(country=None, city=None, latitude=None, longitude=None, asn=None, asn_org=None)
+    country: str | None = None
+    city: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    asn: int | None = None
+    asn_org: str | None = None
 
 
 class GeoEnricher:
-    """Wraps two local MaxMind readers: a City database and an ASN database."""
+    """Opens the City and ASN databases once and looks IPs up in both."""
 
-    def __init__(self, city_db_path: str | Path, asn_db_path: str | Path) -> None:
-        for path, label in ((Path(city_db_path), "City"), (Path(asn_db_path), "ASN")):
+    def __init__(self, city_db: str | Path, asn_db: str | Path) -> None:
+        for path in (Path(city_db), Path(asn_db)):
             if not path.is_file():
                 raise FileNotFoundError(
-                    f"MaxMind GeoLite2-{label} database not found at {path}. Download it "
-                    "from https://www.maxmind.com/en/accounts/current/geoip/downloads "
-                    "(free account required)."
+                    f"{path} not found. Download GeoLite2-City.mmdb and GeoLite2-ASN.mmdb "
+                    "from a free MaxMind account into data/geoip/."
                 )
-        self._city_reader = geoip2.database.Reader(str(city_db_path))
-        self._asn_reader = geoip2.database.Reader(str(asn_db_path))
+        self._city = geoip2.database.Reader(str(city_db))
+        self._asn = geoip2.database.Reader(str(asn_db))
 
     def lookup(self, ip: str) -> GeoInfo:
-        """Look up one IP. Never raises for a not-found/private/reserved address."""
-        country = city = None
-        latitude = longitude = None
-        asn = asn_org = None
-
+        info = {}
         try:
-            city_result = self._city_reader.city(ip)
-            country = city_result.country.iso_code
-            city = city_result.city.name
-            latitude = city_result.location.latitude
-            longitude = city_result.location.longitude
+            city = self._city.city(ip)
+            info.update(
+                country=city.country.iso_code,
+                city=city.city.name,
+                latitude=city.location.latitude,
+                longitude=city.location.longitude,
+            )
+        except (geoip2.errors.AddressNotFoundError, ValueError):
+            pass  # not in the database: leave the location empty
+        try:
+            asn = self._asn.asn(ip)
+            info.update(asn=asn.autonomous_system_number, asn_org=asn.autonomous_system_organization)
         except (geoip2.errors.AddressNotFoundError, ValueError):
             pass
-
-        try:
-            asn_result = self._asn_reader.asn(ip)
-            asn = asn_result.autonomous_system_number
-            asn_org = asn_result.autonomous_system_organization
-        except (geoip2.errors.AddressNotFoundError, ValueError):
-            pass
-
-        return GeoInfo(
-            country=country,
-            city=city,
-            latitude=latitude,
-            longitude=longitude,
-            asn=asn,
-            asn_org=asn_org,
-        )
-
-    def close(self) -> None:
-        self._city_reader.close()
-        self._asn_reader.close()
+        return GeoInfo(**info)
 
     def __enter__(self) -> GeoEnricher:
         return self
 
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
+    def __exit__(self, *_: object) -> None:
+        self._city.close()
+        self._asn.close()
 
 
-def enrich_geo(
-    df: DataFrame, spark: SparkSession, enricher: GeoEnricher, ip_column: str = "src_ip"
-) -> DataFrame:
-    """Left-join geo fields (country/city/lat/lon/ASN) onto ``df`` by
-    ``ip_column``.
-
-    Looks up each *distinct* IP once on the driver, not once per row, and
-    never fails the batch: an IP that fails to parse or resolve just yields
-    null geo fields for the rows that reference it.
-    """
-    distinct_ips = [
-        row[ip_column] for row in df.select(ip_column).distinct().collect() if row[ip_column]
-    ]
-
-    lookups = [{"_geo_ip": ip, **asdict(enricher.lookup(ip))} for ip in distinct_ips]
-    geo_df = spark.createDataFrame(lookups, schema=_RESULT_SCHEMA)
-
-    return df.join(geo_df, on=F.col(ip_column) == F.col("_geo_ip"), how="left").drop("_geo_ip")
+def enrich_geo(df: DataFrame, spark: SparkSession, enricher: GeoEnricher) -> DataFrame:
+    """Add country/city/latitude/longitude/asn/asn_org to df, matched on src_ip."""
+    # Each distinct IP is looked up once, on the driver: a few hundred IPs per run.
+    ips = [row["src_ip"] for row in df.select("src_ip").distinct().collect()]
+    lookups = [{"src_ip": ip, **asdict(enricher.lookup(ip))} for ip in ips]
+    return df.join(spark.createDataFrame(lookups, schema=_LOOKUP_SCHEMA), on="src_ip", how="left")
