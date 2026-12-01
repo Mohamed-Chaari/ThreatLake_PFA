@@ -1,8 +1,8 @@
-"""Bronze-layer batch ingestion for cowrie honeypot JSON logs.
+"""Bronze-layer batch ingestion for HoneyDB JSON logs.
 
 Reads newline-delimited JSON from the landing directory
-(``threatlake.common.paths.landing_path("cowrie")``), parses each line
-against cowrie's explicit schema (``threatlake.ingestion.schemas``), and
+(``threatlake.common.paths.landing_path("honeydb")``), parses each line
+against HoneyDB's explicit schema (``threatlake.ingestion.schemas``), and
 appends it to the bronze Delta table, partitioned by ``ingest_date``.
 
 Lines whose raw text is not valid JSON never reach bronze - they are
@@ -16,7 +16,7 @@ directory is captured once, up front, and used for both the read and the
 post-write move - never re-listed - so a file that lands mid-batch is
 left alone for the next run rather than partially processed. After a
 successful write, every file in that set is *moved* (not deleted) to
-``<landing>/cowrie/_processed/<ingest_date>/``, preserving them as an
+``<landing>/honeydb/_processed/<ingest_date>/``, preserving them as an
 audit trail while making the landing directory empty for the next run.
 This gives at-least-once, not exactly-once, ingestion: if the process
 dies between the Delta write succeeding and the move completing, the

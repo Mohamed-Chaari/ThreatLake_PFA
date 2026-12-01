@@ -18,7 +18,7 @@ venv/
 .coverage.*
 htmlcov/
 
-# Output of scripts/run_pipeline.py and scripts/generate_synthetic_cowrie.py:
+# Output of scripts/fetch_honeydb.py and scripts/run_pipeline.py:
 # the Delta tables, the trained model, and Spark's own local scratch dirs.
 data/
 spark-warehouse/

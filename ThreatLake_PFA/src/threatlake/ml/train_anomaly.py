@@ -1,7 +1,7 @@
 """Fit IsolationForest on UNLABELED honeypot silver events.
 
 Live honeypot data has no ground-truth label - there is no analyst
-sitting behind cowrie tagging each session "attack" or "not attack" - so
+sitting behind the honeypot tagging each session "attack" or "not attack" - so
 this module never fits a supervised model and never reports a supervised
 accuracy/F1 figure. IsolationForest is unsupervised: it scores how easily
 a point is isolated by random feature splits, under the assumption that

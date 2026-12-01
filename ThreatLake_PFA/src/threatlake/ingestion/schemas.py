@@ -7,19 +7,8 @@ discovered through the same config-directory mechanism as
 ``threatlake.common.config``, then loaded as a plain Python module by
 file path.
 
-ThreatLake AI registers four source types (suricata, cowrie, dionaea,
-heralding) here. PFA is single-source (see ARCHITECTURE.md), so
-``SOURCE_TYPES`` has exactly one entry - but the loader mechanism itself
-is unchanged, so adding a second source later is a one-line addition to
-``SOURCE_TYPES``/``_MODULE_BY_SOURCE`` plus a new schema file, not a
-redesign.
-
-ACTIVE SOURCE: honeydb (real HoneyDB community sensor-data - see
-ARCHITECTURE.md). cowrie was the original active source, backed by a
-synthetic generator; it is kept fully working (schema, mapper, generator
-all still here, still tested) and registered below so ``source_schema
-("cowrie")`` still resolves, but it is deliberately absent from
-``SOURCE_TYPES`` - not the pipeline's active path.
+One source type (``honeydb``). Adding a second source later means one
+new schema file plus one entry in ``_MODULE_BY_SOURCE`` - no redesign.
 """
 
 from __future__ import annotations
@@ -35,13 +24,10 @@ if TYPE_CHECKING:
 
 __all__ = ["SOURCE_TYPES", "SchemaError", "source_schema"]
 
-#: Honeypot source types the pipeline actively ingests.
-SOURCE_TYPES: tuple[str, ...] = ("honeydb",)
+_MODULE_BY_SOURCE = {"honeydb": "honeydb.py"}
 
-_MODULE_BY_SOURCE = {
-    "cowrie": "cowrie.py",
-    "honeydb": "honeydb.py",
-}
+#: Honeypot source types the pipeline ingests.
+SOURCE_TYPES: tuple[str, ...] = tuple(_MODULE_BY_SOURCE)
 
 
 class SchemaError(RuntimeError):

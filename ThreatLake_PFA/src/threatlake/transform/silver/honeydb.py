@@ -26,26 +26,23 @@ Mapping (see threatlake.transform.silver.schema for shared field semantics):
   session_id             honeydb.session
   credentials_attempted  Always False: the community sensor-data feed
                           never surfaces submitted credentials (unlike
-                          Cowrie's login.success/login.failed), so
+                          an SSH honeypot's own login logs), so
                           attempted_username/attempted_password are
                           always null too - a real, documented gap
-                          against threatlake.transform.silver.cowrie's
-                          shape, not a bug.
+                          in the source, not a bug.
   payload_hash            honeydb.data_hash
   description             null - HoneyDB has no human-written free-text
-                          field analogous to Cowrie's `message`; left
+                          field; left
                           null rather than synthesizing one from other
                           fields and presenting it as source data.
 
 attack_category / severity - a flat, original, intentionally simple
-two-way split (see below); HoneyDB has no native concept of either, the
-same position threatlake.transform.silver.cowrie is in for its own
-eight-way mapping.
+two-way split (see below); HoneyDB has no native concept of either.
 
 Dropped entirely (available via raw_ref -> bronze._raw): date, time,
 millisecond (all redundant with date_time), data/bytes (the raw hex
 payload and its length - real content, but out of scope for the unified
-event model the same way Cowrie's ttylog/size are).
+event model).
 """
 
 from __future__ import annotations
@@ -63,10 +60,9 @@ __all__ = ["map_honeydb"]
 
 #: HoneyDB's own event taxonomy has no severity concept; the two-way
 #: split below is an original, documented, intentionally simple judgment
-#: call (same honesty as threatlake.transform.silver.cowrie's
-#: _CATEGORY_SEVERITY table, just flatter because HoneyDB's feed gives
-#: far less to distinguish on - no login/file-transfer/command events,
-#: only CONNECT/INFO/RX/TX against an emulated service).
+#: call - flat because HoneyDB's feed gives little to distinguish on:
+#: no login/file-transfer/command events, only CONNECT/INFO/RX/TX
+#: against an emulated service.
 _CONNECT_EVENT = "CONNECT"
 _CONNECT_SEVERITY = 1
 _PROBE_SEVERITY = 2

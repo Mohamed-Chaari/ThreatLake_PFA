@@ -89,7 +89,7 @@ def test_build_features_login_attempts_and_is_login_attempt_flag(spark: SparkSes
 
 
 def test_build_features_null_dst_port_does_not_count_as_a_port(spark: SparkSession) -> None:
-    """A cowrie.command.input event has no dst_port - it must not inflate
+    """An event with no dst_port (every HoneyDB event) - it must not inflate
     distinct_dst_ports_touched (collect_set ignores nulls).
     """
     rows = [

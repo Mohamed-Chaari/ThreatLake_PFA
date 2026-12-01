@@ -40,13 +40,13 @@ def test_gold_path_unregistered_key_passes_through(tmp_lakehouse: object) -> Non
 
 
 def test_landing_path_is_source_scoped(tmp_lakehouse: object) -> None:
-    path = landing_path("cowrie", tmp_lakehouse)
-    assert path.endswith("/landing/cowrie") or path.endswith("landing/cowrie")
+    path = landing_path("honeydb", tmp_lakehouse)
+    assert path.endswith("/landing/honeydb") or path.endswith("landing/honeydb")
 
 
 def test_quarantine_path_is_table_scoped(tmp_lakehouse: object) -> None:
-    path = quarantine_path("cowrie", tmp_lakehouse)
-    assert path.endswith("/quarantine/cowrie")
+    path = quarantine_path("honeydb", tmp_lakehouse)
+    assert path.endswith("/quarantine/honeydb")
 
 
 @pytest.mark.parametrize("bad_segment", ["", "a/b", ".."])

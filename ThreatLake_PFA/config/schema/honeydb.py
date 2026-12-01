@@ -5,7 +5,7 @@ HoneyDB (https://honeydb.io) exposes a REST endpoint,
 sensor in its community honeypot network (not just one's own - that
 requires a registered sensor and a separate ``/mydata`` variant this
 project does not use). One JSON object per event, all fields flat (no
-per-eventid nesting like Cowrie).
+per-event-type nesting).
 
 Sourced directly from a real, authenticated response captured against
 ``https://honeydb.io/api/sensor-data?sensor-data-date=<date>``, retrieved
@@ -28,7 +28,7 @@ enumerable set this schema declares upfront):
   session     A UUID grouping every event from one connection.
   protocol    "TCP" or "UDP" (transport layer, not the service).
   event       "CONNECT", "INFO", "RX", or "TX" observed live - HoneyDB's
-              own event taxonomy, not Cowrie's eventid strings.
+              own event taxonomy.
   service     The emulated service name, e.g. "SSH", "FTP", "RDP".
   remote_host The attacker's IP.
   data        Hex-encoded raw bytes exchanged on the connection (empty
