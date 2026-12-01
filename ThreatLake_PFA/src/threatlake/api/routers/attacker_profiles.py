@@ -32,7 +32,7 @@ _PROFILE_COLUMNS = (
     "first_seen",
     "last_seen",
     "total_events",
-    "distinct_ports_hit",
+    "distinct_services_hit",
     "distinct_honeypots_hit",
     "attack_categories",
 )

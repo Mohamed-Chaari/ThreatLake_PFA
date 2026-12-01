@@ -29,7 +29,7 @@ export interface AttackerProfile {
   first_seen: string | null;
   last_seen: string | null;
   total_events: number;
-  distinct_ports_hit: number;
+  distinct_services_hit: number;
   distinct_honeypots_hit: number;
   attack_categories: string[];
   // Null when this src_ip didn't resolve via MaxMind GeoLite2 (private/

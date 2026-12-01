@@ -1,15 +1,15 @@
 """attacker_profiles: hand-computed aggregation math.
 
 Fixture for ip 1.1.1.1, hand-tallied below:
-  1. 08:00 connection,        port 22
-  2. 08:05 credential_access, port 22, admin/admin123
-  3. 08:10 credential_access, port 22, admin/admin123 (same pair again)
-  4. 08:15 credential_access, port 80, root/root123
-  -> total_events=4, distinct_ports_hit={22,80}=2
-     attack_categories = [connection, credential_access] (sorted, deduped)
+  1. 08:00 SSH.CONNECT   connection
+  2. 08:05 SSH.RX        service_probe
+  3. 08:10 SSH.RX        service_probe
+  4. 08:15 HTTP.RX       service_probe
+  -> total_events=4, distinct_services_hit={SSH,HTTP}=2
+     attack_categories = [connection, service_probe] (sorted, deduped)
      first_seen=08:00, last_seen=08:15
 
-ip 2.2.2.2: one connection event.
+ip 2.2.2.2: one SSH.CONNECT event.
 """
 
 from __future__ import annotations
@@ -35,30 +35,18 @@ if TYPE_CHECKING:
 
 
 def _fixture_rows() -> list[dict[str, object]]:
+    def row(event_id: str, ip: str, event_type: str, category: str, hour: int, minute: int) -> dict[str, object]:
+        return silver_row(
+            event_id=event_id, src_ip=ip, source_event_type=event_type, attack_category=category,
+            event_time=datetime(2026, 8, 2, hour, minute, tzinfo=UTC),
+        )
+
     return [
-        silver_row(
-            event_id="1", src_ip="1.1.1.1", dst_port=22, attack_category="connection",
-            event_time=datetime(2026, 8, 2, 8, 0, tzinfo=UTC),
-        ),
-        silver_row(
-            event_id="2", src_ip="1.1.1.1", dst_port=22, attack_category="credential_access",
-            attempted_username="admin", attempted_password="admin123", credentials_attempted=True,
-            event_time=datetime(2026, 8, 2, 8, 5, tzinfo=UTC),
-        ),
-        silver_row(
-            event_id="3", src_ip="1.1.1.1", dst_port=22, attack_category="credential_access",
-            attempted_username="admin", attempted_password="admin123", credentials_attempted=True,
-            event_time=datetime(2026, 8, 2, 8, 10, tzinfo=UTC),
-        ),
-        silver_row(
-            event_id="4", src_ip="1.1.1.1", dst_port=80, attack_category="credential_access",
-            attempted_username="root", attempted_password="root123", credentials_attempted=True,
-            event_time=datetime(2026, 8, 2, 8, 15, tzinfo=UTC),
-        ),
-        silver_row(
-            event_id="5", src_ip="2.2.2.2", dst_port=22, attack_category="connection",
-            event_time=datetime(2026, 8, 2, 9, 0, tzinfo=UTC),
-        ),
+        row("1", "1.1.1.1", "SSH.CONNECT", "connection", 8, 0),
+        row("2", "1.1.1.1", "SSH.RX", "service_probe", 8, 5),
+        row("3", "1.1.1.1", "SSH.RX", "service_probe", 8, 10),
+        row("4", "1.1.1.1", "HTTP.RX", "service_probe", 8, 15),
+        row("5", "2.2.2.2", "SSH.CONNECT", "connection", 9, 0),
     ]
 
 
@@ -68,12 +56,13 @@ def test_build_attacker_profiles_aggregation(spark: SparkSession) -> None:
 
     ip1 = profiles["1.1.1.1"]
     assert ip1["total_events"] == 4  # noqa: PLR2004
-    assert ip1["distinct_ports_hit"] == 2  # noqa: PLR2004
-    assert ip1["attack_categories"] == ["connection", "credential_access"]
+    assert ip1["distinct_services_hit"] == 2  # noqa: PLR2004
+    assert ip1["attack_categories"] == ["connection", "service_probe"]
     assert ip1["first_seen"] == datetime(2026, 8, 2, 8, 0)  # noqa: DTZ001
     assert ip1["last_seen"] == datetime(2026, 8, 2, 8, 15)  # noqa: DTZ001
 
     assert profiles["2.2.2.2"]["total_events"] == 1
+    assert profiles["2.2.2.2"]["distinct_services_hit"] == 1
 
     # No GeoEnricher supplied - geo must still be a PRESENT struct with
     # null fields (never a null struct), so `geo.latitude` is always safe

@@ -56,7 +56,7 @@ class AttackerProfile(BaseModel):
     first_seen: datetime | None
     last_seen: datetime | None
     total_events: int
-    distinct_ports_hit: int
+    distinct_services_hit: int
     distinct_honeypots_hit: int
     attack_categories: list[str]
     # Flattened out of the gold table's richer `geo` struct (see

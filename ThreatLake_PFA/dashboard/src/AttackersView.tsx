@@ -7,11 +7,12 @@ interface AttackersViewProps {
   error: string | null;
 }
 
-type SortKey = "src_ip" | "total_events" | "first_seen" | "last_seen";
+type SortKey = "src_ip" | "total_events" | "distinct_services_hit" | "first_seen" | "last_seen";
 
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: "src_ip", label: "Src IP" },
   { key: "total_events", label: "Total events" },
+  { key: "distinct_services_hit", label: "Services" },
   { key: "first_seen", label: "First seen" },
   { key: "last_seen", label: "Last seen" },
 ];
@@ -26,7 +27,7 @@ function compareIp(a: string, b: string): number {
 
 function compare(a: AttackerProfile, b: AttackerProfile, key: SortKey): number {
   if (key === "src_ip") return compareIp(a.src_ip, b.src_ip);
-  if (key === "total_events") return a.total_events - b.total_events;
+  if (key === "total_events" || key === "distinct_services_hit") return a[key] - b[key];
   return (a[key] ?? "").localeCompare(b[key] ?? ""); // ISO dates sort as strings
 }
 
@@ -51,7 +52,7 @@ export default function AttackersView({ profiles, error }: AttackersViewProps) {
     if (key === sortKey) setAscending(!ascending);
     else {
       setSortKey(key);
-      setAscending(key !== "total_events");
+      setAscending(key !== "total_events" && key !== "distinct_services_hit");
     }
   }
 
@@ -85,6 +86,7 @@ export default function AttackersView({ profiles, error }: AttackersViewProps) {
                 <tr key={p.src_ip}>
                   <td className="mono">{p.src_ip}</td>
                   <td className="mono">{p.total_events}</td>
+                  <td className="mono">{p.distinct_services_hit}</td>
                   <td className="mono">{p.first_seen ?? "-"}</td>
                   <td className="mono">{p.last_seen ?? "-"}</td>
                   <td className="mono">
