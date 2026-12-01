@@ -40,11 +40,6 @@ spark:
     spark.driver.memory: 2g
     spark.ui.showConsoleProgress: "false"
 
-copilot:
-  provider: gemini
-  model: gemini-flash-latest
-  max_output_tokens: 2048
-
 ml:
   # Where train_anomaly.py saves, and score_events.py loads, the fitted
   # IsolationForest - see threatlake.ml.train_anomaly's own docstring for

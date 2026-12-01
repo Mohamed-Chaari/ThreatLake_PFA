@@ -24,14 +24,6 @@ export interface AlertsResponse {
   items: AlertItem[];
 }
 
-export interface CopilotQueryResponse {
-  rejected: boolean;
-  reason: string | null;
-  sql: string | null;
-  rows: Record<string, unknown>[] | null;
-  row_count: number | null;
-}
-
 export interface CredentialAttempt {
   username: string | null;
   password: string | null;
@@ -75,16 +67,4 @@ export function fetchAlerts(): Promise<AlertsResponse> {
 
 export function fetchAttackerProfiles(): Promise<AttackerProfilesResponse> {
   return getJson<AttackerProfilesResponse>("/attacker_profiles?limit=200");
-}
-
-export async function askCopilot(question: string): Promise<CopilotQueryResponse> {
-  const response = await fetch("/copilot/query", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });
-  if (!response.ok) {
-    throw new Error(`/copilot/query returned HTTP ${response.status}`);
-  }
-  return (await response.json()) as CopilotQueryResponse;
 }
