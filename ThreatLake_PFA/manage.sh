@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start, stop, or check the local ThreatLake stack.
-#   ./manage.sh start   fetch HoneyDB data (first time only), run the pipeline,
+#   ./manage.sh start   fetch 7 days of HoneyDB data (first time only), run the pipeline,
 #                       start the API (port 8000) and the dashboard (port 5173)
 #   ./manage.sh stop    stop the API and the dashboard (data is untouched)
 #   ./manage.sh status  show what is running
@@ -24,7 +24,7 @@ start() {
     export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21)}"   # Spark needs Java 21
     # Fetched files are moved to _processed/ once ingested, so look recursively.
     if ! find data/landing -name '*.ndjson' 2>/dev/null | grep -q .; then
-        .venv/bin/python scripts/fetch_honeydb.py
+        .venv/bin/python scripts/fetch_honeydb.py --days 7   # 7 days x 7 requests = 49
     fi
     .venv/bin/python scripts/run_pipeline.py
     launch api .venv/bin/uvicorn threatlake.api.app:app --app-dir src --port 8000
