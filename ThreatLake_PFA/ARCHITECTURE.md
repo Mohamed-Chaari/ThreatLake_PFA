@@ -1,16 +1,18 @@
 # Architecture
 
 Each stage below says what it does and why it is built that way. Numbers
-come from a real run: one fetch for 2026-11-30, from a clean lakehouse.
+come from a real run from a clean lakehouse: 7 days fetched
+(2026-11-25 to 2026-12-01).
 
 | Stage | Result |
 |---|---|
-| Fetch | 6,000 events (6 pages spread over the day, 7 API requests) |
-| Bronze | 6,000 rows, 0 quarantined |
-| Silver | 6,000 distinct events |
-| Gold `attacker_profiles` | 332 attacker IPs, 331 with a location |
-| Gold `attack_timeline` | 38 (hour, category) rows |
-| Gold `alerts` | 7 flagged IPs: 6 `ml`, 0 `rule`, 1 `both` |
+| Fetch | 42,000 events: 7 days x 6 pages spread over each day (49 API requests) |
+| Bronze | 42,000 rows, 0 quarantined |
+| Silver | 41,793 distinct events (207 events appeared in two fetched pages) |
+| Gold `attacker_profiles` | 1,516 attacker IPs, 1,515 with a location |
+| Gold `attack_timeline` | 268 (hour, category) rows |
+| Gold `alerts` | 42 flagged IPs: 30 `ml`, 11 `rule`, 1 `both` |
+| Reputation check | 45.2% of flagged vs 42.2% of other IPs on HoneyDB's known-bad list |
 
 ## 1. Fetch — `scripts/fetch_honeydb.py`
 
@@ -19,9 +21,12 @@ Downloads real events from HoneyDB's community sensor feed (`GET
 line. Each request returns about 1,000 events, and pages are chained with
 a `from-id` cursor that grows through the day. Reading pages in order
 would only cover the first half hour, so the script finds where the day
-starts and ends and fetches pages spread evenly across it.
+starts and ends and fetches pages spread evenly across it. `--days N`
+repeats this for the last N full days (one file per day). The script
+prints the request count first and refuses more than 100 requests.
+`manage.sh` fetches 7 days on first start (49 requests).
 
-**Why:** a whole-day sample with a handful of requests (free API limits).
+**Why:** whole-day samples with a handful of requests (free API limits).
 
 ## 2. Bronze — `ingestion/bronze.py`
 
@@ -47,8 +52,9 @@ id and is kept once.
 ## 4. Gold — `transform/gold/`
 
 - **attacker_profiles:** one row per IP: event count, distinct services,
-  first and last seen, and a location from offline MaxMind GeoLite2 files
-  (`enrichment/geo.py`, no network call).
+  first and last seen, a location and the network owner (`country`,
+  `asn_org`) from offline MaxMind GeoLite2 files (`enrichment/geo.py`, no
+  network call), and `known_bad` (see "Validation" below).
 - **attack_timeline:** events per hour and category.
 - **alerts:** written by the detectors (next section).
 
@@ -60,9 +66,18 @@ re-runs safe: they can never duplicate rows.
 ## 5. Detectors — `ml/`
 
 The unit of analysis is the **attacker IP**, not the single event.
-`features.py` does one `groupBy("src_ip")` over silver and gets two
-features per IP: `total_events` and `distinct_services`. Then two
-detectors look at the same rows:
+`features.py` does one `groupBy("src_ip")` over silver and gets five
+features per IP:
+
+| Feature | Attacker behaviour it captures |
+|---|---|
+| `total_events` | volume: how hard the IP hammers the honeypots |
+| `distinct_services` | breadth: probing several services looks like a scanner |
+| `distinct_sessions` | many short connections vs one long conversation |
+| `active_hours` | persistence: distinct clock hours (day + hour) it was active |
+| `connect_ratio` | knock-and-leave: share of bare connections with no payload |
+
+Then two detectors look at the same rows:
 
 - **IsolationForest** (`train_anomaly.py`) is unsupervised, because
   honeypot data has no "attack / not attack" labels. It flags the IPs
@@ -71,24 +86,37 @@ detectors look at the same rows:
   seed is fixed and the rows are sorted by IP, so the same data always
   gives the same result. The model is saved with joblib.
 - **Service-scan rule** (`rules.py`) flags an IP that touched more than
-  one honeypot service (SSH, HTTP, ...). Real data set the threshold: in
-  the day above, 331 of 332 IPs touched exactly one service. The one
-  exception, 66.240.246.222, hit SSH, PostgreSQL and HTTP within 4
-  seconds.
+  one honeypot service (SSH, HTTP, ...). Real data set the threshold: on
+  one sampled day, 331 of 332 IPs touched exactly one service. Over the 7
+  days it flags 12 IPs, such as 66.240.246.222 (SSH, PostgreSQL and HTTP
+  within 4 seconds).
 
 `detect.py` combines both into the gold `alerts` table: one row per
 flagged IP, with `alert_source` = `ml`, `rule` or `both`.
 
 **Why both:** the model finds "unusual" without saying why; the rule
-finds one specific, explainable behaviour. On this day they agree on the
-scanner (`both`).
+finds one specific, explainable behaviour. Over the 7 days they overlap
+on 1 IP (`both`). The rule adds 11 IPs the model doesn't flag: low-volume
+scanners (7 to 56 events) that look ordinary on every other feature.
+
+**Why ML instead of a sort?** `scripts/compare_ml_vs_sort.py` compares
+the model with a plain sort by event count:
+
+- **Top 7:** the same 7 IPs. The most extreme IPs are simply the busiest.
+- **At the size of the alert list (31 IPs):** 21 are shared, and the model
+  adds **10 IPs a sort would miss**. Examples: 162.243.83.227 (only 59
+  events, but 59 separate sessions within one hour, all bare connections)
+  and low-volume IPs that came back in 21 to 25 different hours. The busy
+  IPs the model does *not* flag hold a few long conversations (few
+  sessions, low connect ratio), which is ordinary behaviour.
 
 ## Validation against HoneyDB's known-bad list
 
 There are no labels, so precision and recall can't be measured. As a
 **validation signal (not ground-truth accuracy)**, each run fetches
-HoneyDB's `/bad-hosts` list once (`enrichment/reputation.py`) and marks
-every IP `known_bad` = true/false. If the list can't be fetched, the
+HoneyDB's `/bad-hosts` list once (`enrichment/reputation.py`; 15,564 IPs
+on the final run), saves it as the small gold table `bad_hosts`, and
+marks every IP `known_bad` = true/false. If the list can't be fetched, the
 pipeline keeps going with `known_bad` = null and prints a warning.
 
 Real numbers, 7 days (2026-11-25 to 2026-12-01), 1,516 IPs:
@@ -96,7 +124,7 @@ Real numbers, 7 days (2026-11-25 to 2026-12-01), 1,516 IPs:
 | Group | IPs | Known bad |
 |---|---|---|
 | Flagged IPs (all alerts) | 42 | **45.2%** |
-| Non-flagged IPs | 1,474 | **42.1%** |
+| Non-flagged IPs | 1,474 | **42.2%** |
 | Flagged by IsolationForest only (`ml`) | 30 | 50.0% |
 | Flagged by the rule (`rule` + `both`) | 12 | 33.3% |
 
@@ -111,6 +139,22 @@ How to read this honestly:
   many times it saw a host, which favours high-volume IPs, while the
   rule's scanners send few events (7 to 56) across several services. The
   two signals measure different things.
+- The list is live, so these percentages change slightly from run to run.
+
+## Who attacks: organizations
+
+The ASN owner shows where attacks come from. Top 5 organizations by
+event count over the 7 days, all of them hosting or cloud providers:
+
+| Organization | Events | IPs |
+|---|---|---|
+| OVH SAS | 3,204 | 39 |
+| Unmanaged Ltd | 2,013 | 26 |
+| ReliableSite.Net LLC | 1,905 | 7 |
+| HostPapa | 1,782 | 6 |
+| IONOS SE | 1,371 | 15 |
+
+Attackers mostly rent servers; they rarely use home connections.
 
 ## 6. API — `api/app.py`
 
@@ -125,18 +169,25 @@ tables with the `deltalake` Python package and pandas.
 
 React app with three tabs: **Alerts** (flagged IPs and which detector
 fired), **Attackers** (sortable table with IP search) and **Map**
-(Leaflet; marker size = number of events). The header shows the alert
-count, the IP count and alerts per source. Both API calls are made once
-when the page loads.
+(Leaflet; marker size = number of events). Both tables show country,
+organization and a known-bad badge. The header shows the alert count, the
+IP count, alerts per source and the share of alerts known bad. Both API
+calls are made once when the page loads, loading every row (the data is
+a few thousand rows at most).
+
+**Demo helper:** `scripts/inject_bad_lines.py` (demos only) appends 3
+broken lines to the newest file waiting in landing, so a live run shows
+"N new rows, 3 quarantined".
 
 ## Limitations
 
 - **HoneyDB has no destination ports and no credentials.** Port-scan and
   brute-force detection are not possible with this source. That is why
   the rule counts services and why login features were dropped.
-- **The rule fires rarely:** about one IP per sampled day. It is precise,
-  not high-volume. On the day above it adds no IP that the model missed;
-  its value is a clear, explainable reason.
+- **The rule fires rarely:** 12 IPs over 7 sampled days. It is precise,
+  not high-volume. 11 of them are IPs the model did not flag.
+- **No ground truth:** the known-bad list is a validation signal from the
+  same network, not labels. Precision and recall are unknown.
 - **A fetch is a sample, not the whole day,** so counts per hour are
   underestimates; the timeline shows *when* activity happens.
 - **Batch, not real-time:** results are as fresh as the last

@@ -16,7 +16,8 @@ dashboard.
  │ BRONZE │ → │ SILVER │ → │ GOLD                              │
  │ raw    │   │ clean  │   │  attacker_profiles (per IP + map) │
  │ events │   │ events │   │  attack_timeline   (per hour)     │
- └────────┘   └────────┘   │  alerts  ◄── per-IP features      │
+ └────────┘   └────────┘   │  bad_hosts (HoneyDB reputation)   │
+                           │  alerts  ◄── per-IP features      │
                            │              IsolationForest      │
                            │              + service-scan rule  │
                            └──────────────────────────────────┘
@@ -51,7 +52,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 Then:
 
 ```bash
-./manage.sh start    # fetch data (first time only), run the pipeline,
+./manage.sh start    # fetch 7 days of data (first time only), run the pipeline,
                      # start the API (:8000) and the dashboard (:5173)
 ./manage.sh status
 ./manage.sh stop
@@ -59,6 +60,14 @@ Then:
 
 Open <http://127.0.0.1:5173>. The API is documented at
 <http://127.0.0.1:8000/docs>.
+
+Other scripts:
+
+```bash
+.venv/bin/python scripts/fetch_honeydb.py --days 7   # fetch the last 7 full days (49 requests)
+.venv/bin/python scripts/compare_ml_vs_sort.py        # IsolationForest vs a plain sort by volume
+.venv/bin/python scripts/inject_bad_lines.py          # demo only: 3 broken lines -> quarantine
+```
 
 ## Tests
 
@@ -71,15 +80,15 @@ Tests never touch `data/`: each one builds its own small temporary lakehouse.
 ## Project layout
 
 ```
-scripts/        fetch_honeydb.py, run_pipeline.py
+scripts/        fetch_honeydb.py, run_pipeline.py, compare_ml_vs_sort.py, inject_bad_lines.py
 src/threatlake/
   common/       config (config/local.yaml), paths, Spark session
   ingestion/    bronze.py + honeydb_schema.py
   transform/    silver/honeydb.py, gold/attacker_profiles.py, gold/attack_timeline.py
-  enrichment/   geo.py (offline GeoIP)
+  enrichment/   geo.py (offline GeoIP), reputation.py (HoneyDB known-bad list)
   ml/           features.py, train_anomaly.py, rules.py, detect.py
   api/          app.py
-dashboard/src/  App.tsx, api.ts, AlertsView.tsx, AttackersView.tsx, MapView.tsx
+dashboard/src/  App.tsx, api.ts, AlertsView.tsx, AttackersView.tsx, MapView.tsx, KnownBadBadge.tsx
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains each stage, the design choices
