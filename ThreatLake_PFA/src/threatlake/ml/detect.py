@@ -20,6 +20,9 @@ ALERTS_SCHEMA = StructType(
         StructField("src_ip", StringType()),
         StructField("total_events", LongType()),
         StructField("distinct_services", LongType()),
+        StructField("distinct_sessions", LongType()),
+        StructField("active_hours", LongType()),
+        StructField("connect_ratio", DoubleType()),
         StructField("anomaly_score", DoubleType()),
         StructField("alert_source", StringType()),
     ]

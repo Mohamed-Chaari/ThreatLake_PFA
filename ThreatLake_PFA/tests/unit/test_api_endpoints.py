@@ -12,8 +12,10 @@ from tests.conftest import GEOIP_ASN_TEST_DB, GEOIP_CITY_TEST_DB
 from tests.unit.silver_fixture_helpers import silver_row, write_silver_fixture
 
 ALERT_ROWS = [
-    {"src_ip": "9.9.9.9", "total_events": 28, "distinct_services": 3, "anomaly_score": -0.12, "alert_source": "both"},
-    {"src_ip": "8.8.8.8", "total_events": 610, "distinct_services": 1, "anomaly_score": -0.23, "alert_source": "ml"},
+    {"src_ip": "9.9.9.9", "total_events": 28, "distinct_services": 3, "distinct_sessions": 9,
+     "active_hours": 1, "connect_ratio": 0.3, "anomaly_score": -0.12, "alert_source": "both"},
+    {"src_ip": "8.8.8.8", "total_events": 610, "distinct_services": 1, "distinct_sessions": 200,
+     "active_hours": 20, "connect_ratio": 0.5, "anomaly_score": -0.23, "alert_source": "ml"},
 ]
 
 
