@@ -15,6 +15,7 @@ tables:
     attacker_profiles: attacker_profiles
     attack_timeline: attack_timeline
     alerts: alerts
+    bad_hosts: bad_hosts            # HoneyDB's known-bad IP list, refreshed each run
 
 spark:
   app_name: threatlake-pfa

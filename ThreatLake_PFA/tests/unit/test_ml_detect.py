@@ -28,7 +28,7 @@ def _silver_rows():
 def test_run_detection_writes_one_alert_row_per_flagged_ip(spark, tmp_lakehouse):
     write_silver_fixture(spark, tmp_lakehouse, *_silver_rows())
 
-    alerts = run_detection(spark, tmp_lakehouse)
+    alerts = run_detection(spark, settings=tmp_lakehouse)
 
     scanner = alerts[alerts["src_ip"] == "9.9.9.9"].iloc[0]
     assert scanner["alert_source"] in ("rule", "both")  # the rule must fire
@@ -42,8 +42,8 @@ def test_run_detection_writes_one_alert_row_per_flagged_ip(spark, tmp_lakehouse)
 
 def test_run_detection_overwrites_on_rerun(spark, tmp_lakehouse):
     write_silver_fixture(spark, tmp_lakehouse, *_silver_rows())
-    run_detection(spark, tmp_lakehouse)
-    second = run_detection(spark, tmp_lakehouse)
+    run_detection(spark, settings=tmp_lakehouse)
+    second = run_detection(spark, settings=tmp_lakehouse)
 
     table = spark.read.format("delta").load(gold_path("alerts", tmp_lakehouse))
     assert table.count() == len(second)

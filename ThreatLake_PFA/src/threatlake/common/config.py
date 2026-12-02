@@ -7,6 +7,7 @@ Tests that need different paths build their own Settings (tests/conftest.py).
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -65,3 +66,20 @@ def load_settings(path: Path = CONFIG_FILE) -> Settings:
 def get_settings() -> Settings:
     """The project's settings, read from disk once per process."""
     return load_settings()
+
+
+def honeydb_headers() -> dict:
+    """HoneyDB API headers from the repo's .env (real environment variables win).
+
+    Raises KeyError if the keys are missing.
+    """
+    env_file = REPO_ROOT / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+    return {
+        "X-HoneyDb-ApiId": os.environ["HONEYDB_API_ID"],
+        "X-HoneyDb-ApiKey": os.environ["HONEYDB_API_KEY"],
+    }

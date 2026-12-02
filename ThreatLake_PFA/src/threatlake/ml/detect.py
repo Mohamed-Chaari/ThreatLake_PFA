@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import pandas as pd
 from pyspark.sql import SparkSession
-from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
+from pyspark.sql.types import BooleanType, DoubleType, LongType, StringType, StructField, StructType
 from sklearn.ensemble import IsolationForest
 
 from threatlake.common.config import Settings, get_settings
+from threatlake.enrichment.reputation import add_known_bad
 from threatlake.common.paths import silver_path
 from threatlake.ml.features import FEATURE_COLUMNS, build_ip_features
 from threatlake.ml.rules import service_scan_rule
@@ -25,6 +26,7 @@ ALERTS_SCHEMA = StructType(
         StructField("connect_ratio", DoubleType()),
         StructField("anomaly_score", DoubleType()),
         StructField("alert_source", StringType()),
+        StructField("known_bad", BooleanType()),  # on HoneyDB's bad-hosts list (null: list unavailable)
     ]
 )
 
@@ -54,13 +56,16 @@ def detect_alerts(ip_features: pd.DataFrame, model: IsolationForest) -> pd.DataF
     return alerts[ALERTS_SCHEMA.fieldNames()].sort_values("anomaly_score")
 
 
-def run_detection(spark: SparkSession, settings: Settings | None = None) -> pd.DataFrame:
+def run_detection(
+    spark: SparkSession, bad_hosts: list[dict] | None = None, settings: Settings | None = None
+) -> pd.DataFrame:
     """Silver -> per-IP features -> train + detect -> overwrite gold `alerts`."""
     settings = settings or get_settings()
     silver = spark.read.format("delta").load(silver_path("events", settings))
     # IsolationForest samples rows by position: a fixed row order (plus the
     # fixed seed) makes every run on the same data give the same scores.
-    ip_features = build_ip_features(silver).toPandas().sort_values("src_ip", ignore_index=True)
+    ip_features = add_known_bad(build_ip_features(silver), spark, bad_hosts)
+    ip_features = ip_features.toPandas().sort_values("src_ip", ignore_index=True)
 
     model = train_anomaly(ip_features, settings.ml.model_path)
     alerts = detect_alerts(ip_features, model)

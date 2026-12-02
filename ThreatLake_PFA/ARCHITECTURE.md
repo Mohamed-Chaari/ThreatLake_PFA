@@ -83,6 +83,35 @@ flagged IP, with `alert_source` = `ml`, `rule` or `both`.
 finds one specific, explainable behaviour. On this day they agree on the
 scanner (`both`).
 
+## Validation against HoneyDB's known-bad list
+
+There are no labels, so precision and recall can't be measured. As a
+**validation signal (not ground-truth accuracy)**, each run fetches
+HoneyDB's `/bad-hosts` list once (`enrichment/reputation.py`) and marks
+every IP `known_bad` = true/false. If the list can't be fetched, the
+pipeline keeps going with `known_bad` = null and prints a warning.
+
+Real numbers, 7 days (2026-11-25 to 2026-12-01), 1,516 IPs:
+
+| Group | IPs | Known bad |
+|---|---|---|
+| Flagged IPs (all alerts) | 42 | **45.2%** |
+| Non-flagged IPs | 1,474 | **42.1%** |
+| Flagged by IsolationForest only (`ml`) | 30 | 50.0% |
+| Flagged by the rule (`rule` + `both`) | 12 | 33.3% |
+
+How to read this honestly:
+
+- The difference is small. The list comes from the **same HoneyDB
+  network** as our events, and 42% of all IPs are on it, so it can't
+  separate attackers from non-attackers on its own.
+- The model's alerts are on the list somewhat more often than average
+  (50% vs 42%).
+- The rule's IPs are on it *less* often. HoneyDB ranks its list by how
+  many times it saw a host, which favours high-volume IPs, while the
+  rule's scanners send few events (7 to 56) across several services. The
+  two signals measure different things.
+
 ## 6. API — `api/app.py`
 
 FastAPI with two read-only endpoints, `GET /alerts` and `GET
