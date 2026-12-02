@@ -230,6 +230,25 @@ tbody tr:hover {
   background: rgb(242 85 90 / 0.16);
 }
 
+/* Known-bad column: "yes" stands out, "no" stays quiet */
+.badge-bad {
+  color: var(--both);
+  border: 1px solid rgb(242 85 90 / 0.5);
+}
+
+.badge-clean,
+.dim {
+  color: var(--text-dim);
+}
+
+/* Organization names can be long: cut them and show the full name on hover */
+.org {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Map */
 .map {
   height: 520px;

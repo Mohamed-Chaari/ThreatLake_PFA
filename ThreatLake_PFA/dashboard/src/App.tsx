@@ -32,6 +32,12 @@ export default function App() {
   const countBySource = (source: Alert["alert_source"]) =>
     alerts?.filter((a) => a.alert_source === source).length ?? "–";
 
+  // Share of alerts on HoneyDB's known-bad list ("–" if the list was unavailable).
+  const checked = alerts?.filter((a) => a.known_bad !== null) ?? [];
+  const knownBadShare = checked.length
+    ? `${Math.round((100 * checked.filter((a) => a.known_bad).length) / checked.length)}%`
+    : "–";
+
   return (
     <div className="app">
       <header className="header">
@@ -49,6 +55,7 @@ export default function App() {
               <span className="badge badge-both">both {countBySource("both")}</span>
             </span>
           </StatCard>
+          <StatCard label="Alerts known bad">{knownBadShare}</StatCard>
         </div>
       </header>
 
@@ -62,7 +69,7 @@ export default function App() {
 
       <main>
         {error && <p className="message error">Could not reach the API: {error}</p>}
-        {!error && tab === "Alerts" && <AlertsView alerts={alerts} />}
+        {!error && tab === "Alerts" && <AlertsView alerts={alerts} profiles={profiles} />}
         {!error && tab === "Attackers" && <AttackersView profiles={profiles} />}
         {!error && tab === "Map" && <MapView profiles={profiles} />}
       </main>
