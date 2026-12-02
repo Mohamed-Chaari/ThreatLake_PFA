@@ -7,10 +7,11 @@ first ~30 minutes), we sample pages spread across the whole day:
   1. the day's first page       -> cursor where the day starts
   2. the next day's first page  -> cursor where the day ends
   3. evenly spaced cursors in between, one page each
-Default: 6 slices = 7 requests, ~6,000 events.
+Default: 6 slices = 7 requests, ~6,000 events per day.
+--days N fetches the last N full days (ending yesterday, UTC), one file per day.
 
 Credentials: HONEYDB_API_ID and HONEYDB_API_KEY in the repo's .env file.
-Usage: python scripts/fetch_honeydb.py [--date YYYY-MM-DD] [--slices 1-9]
+Usage: python scripts/fetch_honeydb.py [--days N] [--date YYYY-MM-DD] [--slices 1-9]
 """
 
 import argparse
@@ -28,6 +29,17 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 from threatlake.common.paths import landing_path  # noqa: E402
 
 API_URL = "https://honeydb.io/api/sensor-data"
+MAX_REQUESTS = 100  # stay well inside the free API limits
+
+
+def days_to_fetch(days: int, last_day: date) -> list[str]:
+    """The `days` dates ending with last_day, oldest first, as YYYY-MM-DD."""
+    return [(last_day - timedelta(days=offset)).isoformat() for offset in range(days - 1, -1, -1)]
+
+
+def request_count(days: int, slices: int) -> int:
+    """Each day costs its slices plus one request to find where the day ends."""
+    return days * (slices + 1)
 
 
 def load_credentials() -> dict:
@@ -72,21 +84,31 @@ def fetch_day(day: str, slices: int) -> list:
     return events
 
 
-def main() -> None:
-    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
-    parser = argparse.ArgumentParser(description="Fetch one day of HoneyDB events.")
-    parser.add_argument("--date", default=yesterday, help="day to fetch (default: yesterday, UTC)")
-    parser.add_argument("--slices", type=int, default=6, choices=range(1, 10), help="pages across the day")
-    args = parser.parse_args()
-
-    print(f"Fetching HoneyDB events for {args.date}...")
-    events = fetch_day(args.date, args.slices)
-
+def write_landing_file(day: str, events: list) -> Path:
     landing_dir = Path(landing_path("honeydb"))
     landing_dir.mkdir(parents=True, exist_ok=True)
-    out_file = landing_dir / f"honeydb_{args.date}.ndjson"
+    out_file = landing_dir / f"honeydb_{day}.ndjson"
     out_file.write_text("".join(json.dumps(event) + "\n" for event in events))
-    print(f"Wrote {len(events)} events to {out_file}")
+    return out_file
+
+
+def main() -> None:
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date()
+    parser = argparse.ArgumentParser(description="Fetch full days of HoneyDB events.")
+    parser.add_argument("--days", type=int, default=1, help="how many days, ending yesterday (UTC)")
+    parser.add_argument("--date", type=date.fromisoformat, default=yesterday, help="last day to fetch")
+    parser.add_argument("--slices", type=int, default=6, choices=range(1, 10), help="pages per day")
+    args = parser.parse_args()
+
+    requests_needed = request_count(args.days, args.slices)
+    print(f"Fetching {args.days} day(s) x {args.slices} slices = {requests_needed} API requests")
+    if requests_needed > MAX_REQUESTS:
+        sys.exit(f"That is more than {MAX_REQUESTS} requests: use fewer --days or --slices.")
+
+    for day in days_to_fetch(args.days, args.date):
+        print(f"{day}:")
+        out_file = write_landing_file(day, fetch_day(day, args.slices))
+        print(f"  -> {out_file.name}")
 
 
 if __name__ == "__main__":
