@@ -6,6 +6,7 @@ export interface Alert {
   distinct_services: number;
   anomaly_score: number;
   alert_source: "rule" | "ml" | "both";
+  known_bad: boolean | null; // null: HoneyDB's bad-hosts list was unavailable
 }
 
 export interface AttackerProfile {
@@ -16,6 +17,8 @@ export interface AttackerProfile {
   distinct_services: number;
   country: string | null;
   city: string | null;
+  asn_org: string | null; // the network owner, from MaxMind's ASN database
+  known_bad: boolean | null;
   latitude: number | null;
   longitude: number | null;
 }
@@ -27,5 +30,6 @@ async function getItems<T>(url: string): Promise<T[]> {
   return body.items as T[];
 }
 
-export const fetchAlerts = () => getItems<Alert>("/alerts?limit=1000");
-export const fetchAttackerProfiles = () => getItems<AttackerProfile>("/attacker_profiles?limit=1000");
+// The data is small (a few thousand IPs at most), so the dashboard loads it all at once.
+export const fetchAlerts = () => getItems<Alert>("/alerts?limit=10000");
+export const fetchAttackerProfiles = () => getItems<AttackerProfile>("/attacker_profiles?limit=10000");

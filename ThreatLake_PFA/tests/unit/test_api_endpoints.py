@@ -73,3 +73,9 @@ def test_attacker_profiles_include_location_for_the_map(client, spark, tmp_lakeh
     assert london["latitude"] == pytest.approx(51.5142)
     assert london["longitude"] == pytest.approx(-0.0931)
     assert unknown["latitude"] is None  # unresolvable IPs still appear, without a location
+
+
+def test_limit_allows_every_ip_of_a_week_in_one_page(client):
+    # 7 days of real data had 1,516 IPs; the dashboard loads them in one request.
+    assert client.get("/attacker_profiles", params={"limit": 5000}).status_code == 200
+    assert client.get("/attacker_profiles", params={"limit": 20_000}).status_code == 422

@@ -45,14 +45,14 @@ def page(rows: pd.DataFrame, sort_by: str, ascending: bool, limit: int, offset: 
 
 
 @app.get("/alerts")
-def list_alerts(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> dict:
+def list_alerts(limit: int = Query(100, ge=1, le=10_000), offset: int = Query(0, ge=0)) -> dict:
     """Flagged IPs, most unusual (lowest anomaly_score) first."""
     return page(read_gold_table("alerts"), "anomaly_score", True, limit, offset)
 
 
 @app.get("/attacker_profiles")
 def list_attacker_profiles(
-    limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)
+    limit: int = Query(100, ge=1, le=10_000), offset: int = Query(0, ge=0)
 ) -> dict:
     """Every attacker IP with its activity and location, busiest first."""
     return page(read_gold_table("attacker_profiles"), "total_events", False, limit, offset)

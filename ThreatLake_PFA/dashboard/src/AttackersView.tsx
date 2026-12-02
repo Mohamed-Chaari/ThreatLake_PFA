@@ -1,16 +1,20 @@
 // Attackers tab: every attacking IP, sortable by any column, filterable by IP.
 import { useState } from "react";
 import type { AttackerProfile } from "./api";
+import KnownBadBadge from "./KnownBadBadge";
 
-type SortKey = "src_ip" | "country" | "total_events" | "distinct_services" | "first_seen" | "last_seen";
+type SortKey =
+  | "src_ip" | "country" | "asn_org" | "total_events" | "distinct_services" | "first_seen" | "last_seen" | "known_bad";
 
 const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: "src_ip", label: "Source IP" },
   { key: "country", label: "Country" },
+  { key: "asn_org", label: "Organization" },
   { key: "total_events", label: "Events", numeric: true },
   { key: "distinct_services", label: "Services", numeric: true },
   { key: "first_seen", label: "First seen" },
   { key: "last_seen", label: "Last seen" },
+  { key: "known_bad", label: "Known bad" },
 ];
 
 // "10.0.0.2" must sort before "10.0.0.10", so IPs are compared number by number.
@@ -24,6 +28,7 @@ function compareIps(a: string, b: string): number {
 function compare(a: AttackerProfile, b: AttackerProfile, key: SortKey): number {
   if (key === "src_ip") return compareIps(a.src_ip, b.src_ip);
   if (key === "total_events" || key === "distinct_services") return a[key] - b[key];
+  if (key === "known_bad") return Number(a.known_bad) - Number(b.known_bad); // null counts as "no"
   return (a[key] ?? "").localeCompare(b[key] ?? ""); // ISO dates sort correctly as text
 }
 
@@ -46,7 +51,7 @@ export default function AttackersView({ profiles }: { profiles: AttackerProfile[
       setAscending(!ascending);
     } else {
       setSortKey(key);
-      setAscending(key !== "total_events" && key !== "distinct_services"); // counts: biggest first
+      setAscending(!["total_events", "distinct_services", "known_bad"].includes(key)); // biggest / "yes" first
     }
   }
 
@@ -82,10 +87,14 @@ export default function AttackersView({ profiles }: { profiles: AttackerProfile[
             <tr key={p.src_ip}>
               <td className="mono">{p.src_ip}</td>
               <td>{p.country ?? "–"}</td>
+              <td className="org" title={p.asn_org ?? ""}>{p.asn_org ?? "–"}</td>
               <td className="mono num">{p.total_events}</td>
               <td className="mono num">{p.distinct_services}</td>
               <td className="mono">{formatTime(p.first_seen)}</td>
               <td className="mono">{formatTime(p.last_seen)}</td>
+              <td>
+                <KnownBadBadge knownBad={p.known_bad} />
+              </td>
             </tr>
           ))}
         </tbody>
