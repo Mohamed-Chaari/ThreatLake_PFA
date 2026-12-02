@@ -16,7 +16,6 @@ Usage: python scripts/fetch_honeydb.py [--days N] [--date YYYY-MM-DD] [--slices 
 
 import argparse
 import json
-import os
 import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -26,6 +25,7 @@ import requests
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from threatlake.common.config import honeydb_headers  # noqa: E402
 from threatlake.common.paths import landing_path  # noqa: E402
 
 API_URL = "https://honeydb.io/api/sensor-data"
@@ -42,20 +42,6 @@ def request_count(days: int, slices: int) -> int:
     return days * (slices + 1)
 
 
-def load_credentials() -> dict:
-    """API headers from .env (real environment variables take priority)."""
-    env_file = REPO_ROOT / ".env"
-    if env_file.is_file():
-        for line in env_file.read_text().splitlines():
-            if "=" in line and not line.startswith("#"):
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip().strip("'\""))
-    return {
-        "X-HoneyDb-ApiId": os.environ["HONEYDB_API_ID"],
-        "X-HoneyDb-ApiKey": os.environ["HONEYDB_API_KEY"],
-    }
-
-
 def fetch_page(session: requests.Session, day: str, from_id: int | None) -> tuple[list, int]:
     """One page of events for `day`, and the cursor after it."""
     params = {"sensor-data-date": day}
@@ -69,7 +55,7 @@ def fetch_page(session: requests.Session, day: str, from_id: int | None) -> tupl
 
 def fetch_day(day: str, slices: int) -> list:
     session = requests.Session()
-    session.headers.update(load_credentials())
+    session.headers.update(honeydb_headers())
 
     events, day_start = fetch_page(session, day, None)
     next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()

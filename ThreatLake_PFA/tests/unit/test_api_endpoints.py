@@ -13,9 +13,9 @@ from tests.unit.silver_fixture_helpers import silver_row, write_silver_fixture
 
 ALERT_ROWS = [
     {"src_ip": "9.9.9.9", "total_events": 28, "distinct_services": 3, "distinct_sessions": 9,
-     "active_hours": 1, "connect_ratio": 0.3, "anomaly_score": -0.12, "alert_source": "both"},
+     "active_hours": 1, "connect_ratio": 0.3, "anomaly_score": -0.12, "alert_source": "both", "known_bad": True},
     {"src_ip": "8.8.8.8", "total_events": 610, "distinct_services": 1, "distinct_sessions": 200,
-     "active_hours": 20, "connect_ratio": 0.5, "anomaly_score": -0.23, "alert_source": "ml"},
+     "active_hours": 20, "connect_ratio": 0.5, "anomaly_score": -0.23, "alert_source": "ml", "known_bad": False},
 ]
 
 
@@ -61,7 +61,7 @@ def test_attacker_profiles_include_location_for_the_map(client, spark, tmp_lakeh
         silver_row(event_id="3", src_ip="203.0.113.99"),
     )
     with GeoEnricher(GEOIP_CITY_TEST_DB, GEOIP_ASN_TEST_DB) as geo:
-        write_attacker_profiles(spark, geo, tmp_lakehouse)
+        write_attacker_profiles(spark, geo, settings=tmp_lakehouse)
 
     body = client.get("/attacker_profiles").json()
     london, unknown = body["items"]  # busiest first

@@ -59,8 +59,24 @@ def test_location_comes_from_the_geoip_lookup(spark, geo):
 
 def test_rerun_overwrites_instead_of_appending(spark, geo, tmp_lakehouse):
     write_silver_fixture(spark, tmp_lakehouse, *SILVER_ROWS)
-    write_attacker_profiles(spark, geo, tmp_lakehouse)
-    write_attacker_profiles(spark, geo, tmp_lakehouse)
+    write_attacker_profiles(spark, geo, settings=tmp_lakehouse)
+    write_attacker_profiles(spark, geo, settings=tmp_lakehouse)
 
     table = spark.read.format("delta").load(gold_path("attacker_profiles", tmp_lakehouse))
     assert table.count() == 2
+
+
+def test_known_bad_comes_from_the_bad_hosts_list(spark, geo):
+    silver = build_silver_df(spark, *SILVER_ROWS)
+    bad_hosts = [{"remote_host": "81.2.69.142", "count": 5, "last_seen": "2026-12-01"}]
+
+    with_list = {r["src_ip"]: r["known_bad"] for r in build_attacker_profiles(silver, spark, geo, bad_hosts).collect()}
+    without_list = {r["src_ip"]: r["known_bad"] for r in build_attacker_profiles(silver, spark, geo, None).collect()}
+
+    assert with_list == {"81.2.69.142": True, "203.0.113.99": False}
+    assert without_list == {"81.2.69.142": None, "203.0.113.99": None}
+
+
+def test_profiles_have_country_and_organization(spark, geo):
+    columns = build_attacker_profiles(build_silver_df(spark, *SILVER_ROWS), spark, geo).columns
+    assert {"country", "asn_org"} <= set(columns)
